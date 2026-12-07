@@ -21,8 +21,8 @@ rule test
   description = pytest (fast)
 
 rule sphinx
-  command = uv run python -m frcbook.answers && uv run sphinx-build -q -W -b html book/source book/build/html
-  description = the book builds, with every warning an error
+  command = uv run python -m frcbook.answers && uv run sphinx-build -q -W -E -a -b html book/source book/build/html
+  description = the book builds afresh, each page written, with every warning an error
 
 rule wrap
   command = uv run python -m frcbook.wrap
