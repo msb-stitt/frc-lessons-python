@@ -1,0 +1,376 @@
+diff --git a/robot.py b/robot.py
+index 28302a5..6e87f8c 100644
+--- a/robot.py
++++ b/robot.py
+@@ -1,5 +1,6 @@
+ """The robot's code. Each lesson adds to it."""
+ 
++import math
+ import os
+ 
+ import commands2
+@@ -9,6 +10,7 @@ from pykit.logger import Logger
+ from pykit.networktables.nt4Publisher import NT4Publisher
+ from pykit.wpilog.wpilogreader import WPILOGReader
+ from pykit.wpilog.wpilogwriter import WPILOGWriter
++from wpimath import Rotation2d, SwerveModuleVelocity
+ 
+ from subsystems.drive.drive import Drive
+ from subsystems.drive.driveio import DriveIO
+@@ -19,6 +21,11 @@ from subsystems.motor.motorio import MotorIO
+ from subsystems.motor.motorioserver import MotorIOServer
+ from subsystems.motor.motoriosim import MotorIOSim
+ from subsystems.motor.motoriospark import MotorIOSpark
++from robots.spires2026 import MAX_SPEED_MPS
++from subsystems.swerve.module import Module
++from subsystems.swerve.moduleio import ModuleIO
++from subsystems.swerve.moduleioserver import ModuleIOServer
++from subsystems.swerve.moduleiospark import ModuleIOSpark
+ from subsystems.vision.vision import Vision
+ from subsystems.vision.visionio import VisionIO
+ from subsystems.vision.visioniophoton import VisionIOPhoton
+@@ -28,7 +35,8 @@ from subsystems.vision.visionioserver import VisionIOServer
+ # with a camera simulated where the server has the Romi; "sim" drives WPILib's own simulation;
+ # "replay" runs the code again on the log FRCPY_REPLAY names.
+ MODE = os.environ.get("FRCPY_MODE", "real")
+-# Which robot this is: "romi", or "motor", the example motor on its bench.
++# Which robot this is: "romi"; "motor", the example motor on its bench; or "spires2026", the
++# 2026 robot's swerve drive.
+ ROBOT = os.environ.get("FRCPY_ROBOT", "romi")
+ # The example motor's top speed asked for from a stick, rpm.
+ MOTOR_TOP_RPM = 3000.0
+@@ -51,6 +59,8 @@ class Robot(LoggedRobot):
+         self.pad = wpilib.XboxController(0)
+         if ROBOT == "motor":
+             self.make_motor()
++        elif ROBOT == "spires2026":
++            self.make_swerve()
+         else:
+             self.make_romi()
+         self.auto: commands2.Command | None = None
+@@ -70,6 +80,16 @@ class Robot(LoggedRobot):
+             self.motor.rpm_command(lambda: -self.pad.get_left_y() * MOTOR_TOP_RPM)
+         )
+ 
++    def make_swerve(self) -> None:
++        if MODE == "replay":
++            io: ModuleIO = ModuleIO()
++        elif MODE == "server":
++            io = ModuleIOServer(0)
++        else:
++            io = ModuleIOSpark(0)
++        self.module = Module(io, 0)
++        self.module_angle = Rotation2d()
++
+     def make_romi(self) -> None:
+         if MODE == "replay":
+             io = DriveIO()
+@@ -97,13 +117,28 @@ class Robot(LoggedRobot):
+         Logger.recordOutput("Sticks/RightX", self.pad.get_right_x())
+         Logger.recordOutput("Sticks/RightY", self.pad.get_right_y())
+         commands2.CommandScheduler.get_instance().run()
++        if ROBOT == "spires2026":
++            self.module.periodic()
++
++    def teleop_periodic(self) -> None:
++        if ROBOT == "spires2026":
++            # The left stick points the front left module, and how far it is pushed is the speed.
++            forward, left = -self.pad.get_left_y(), -self.pad.get_left_x()
++            push = min(math.hypot(forward, left), 1.0)
++            if push > 0:
++                self.module_angle = Rotation2d(math.atan2(left, forward))
++            asked = SwerveModuleVelocity(push * MAX_SPEED_MPS, self.module_angle)
++            ran = self.module.run(asked)
++            Logger.recordOutput("Swerve/Module0/Asked", asked)
++            Logger.recordOutput("Swerve/Module0/Ran", ran)
+ 
+     def autonomous_init(self) -> None:
+         if ROBOT == "romi":
+             self.auto = self.drive.drive_distance(0.5)
+-        else:
++        elif ROBOT == "motor":
+             self.auto = self.motor.sysid_command()
+-        commands2.CommandScheduler.get_instance().schedule(self.auto)
++        if self.auto is not None:
++            commands2.CommandScheduler.get_instance().schedule(self.auto)
+ 
+     def teleop_init(self) -> None:
+         if self.auto is not None:
+diff --git a/robots/__init__.py b/robots/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/robots/spires2026.py b/robots/spires2026.py
+new file mode 100644
+index 0000000..215e36e
+--- /dev/null
++++ b/robots/spires2026.py
+@@ -0,0 +1,38 @@
++"""Team 9106's 2026 robot, stripped down to its drive and cameras: REV's MAXSwerve modules, each
++driven by a NEO Vortex on a SPARK Flex through a 12 T pinion and turned by a NEO on a SPARK MAX
++reading a Through Bore Encoder. From spiresRobot2026's drivetrain/drivetrainDependentConstants.py,
++RobotTypes.Spires2026."""
++
++import math
++from typing import NamedTuple
++
++from wpimath import units
++
++WHEEL_RADIUS_M = 0.0762 / 2
++DRIVE_REDUCTION = (45.0 * 22) / (12 * 15)  # motor turns a wheel turn
++VORTEX_FREE_RPM = 6784.0
++WHEEL_FREE_SPEED_MPS = VORTEX_FREE_RPM / 60 * 2 * math.pi * WHEEL_RADIUS_M / DRIVE_REDUCTION
++MAX_SPEED_MPS = 4.0 / 4.5 * WHEEL_FREE_SPEED_MPS  # Spires' top speed, short of free speed
++MAX_TURN_RADPS = 2 * math.pi
++WHEEL_BASE_M = units.inches_to_meters(22.5)  # front wheels to back
++TRACK_M = units.inches_to_meters(24.5)  # left wheels to right
++
++
++class Corner(NamedTuple):
++    """A module: its SPARKs' CAN ids, the angle its absolute encoder reads when the module points
++    straight ahead, and where it is from the robot's centre, forward and left."""
++
++    name: str
++    drive_can_id: int
++    turn_can_id: int
++    offset_rad: float
++    x_m: float
++    y_m: float
++
++
++CORNERS = (
++    Corner("FrontLeft", 11, 10, -math.pi / 2, WHEEL_BASE_M / 2, TRACK_M / 2),
++    Corner("FrontRight", 15, 14, 0.0, WHEEL_BASE_M / 2, -TRACK_M / 2),
++    Corner("BackLeft", 13, 12, math.pi, -WHEEL_BASE_M / 2, TRACK_M / 2),
++    Corner("BackRight", 17, 16, math.pi / 2, -WHEEL_BASE_M / 2, -TRACK_M / 2),
++)
+diff --git a/subsystems/swerve/__init__.py b/subsystems/swerve/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/subsystems/swerve/module.py b/subsystems/swerve/module.py
+new file mode 100644
+index 0000000..7a5c1bf
+--- /dev/null
++++ b/subsystems/swerve/module.py
+@@ -0,0 +1,44 @@
++"""A swerve module: pointed and driven to a velocity, whatever its hardware."""
++
++import math
++
++from pykit.logger import Logger
++from wpimath import PIDController, Rotation2d, SwerveModulePosition, SwerveModuleVelocity
++
++from robots.spires2026 import WHEEL_FREE_SPEED_MPS
++from subsystems.swerve.moduleio import ModuleIO, ModuleIOInputs
++
++DRIVE_VOLTS_PER_MPS = 12.0 / WHEEL_FREE_SPEED_MPS  # the motor's speed for its volts
++TURN_VOLTS_PER_RAD = 2.0  # volts on the turning motor for each radian it is off
++
++
++class Module:
++    def __init__(self, io: ModuleIO, index: int) -> None:
++        self.io = io
++        self.index = index
++        self.inputs = ModuleIOInputs()
++        self.turn_pid = PIDController(TURN_VOLTS_PER_RAD, 0.0, 0.0)
++        # The shortest way round: 350° to 10° goes through 0°.
++        self.turn_pid.enable_continuous_input(-math.pi, math.pi)
++
++    def periodic(self) -> None:
++        self.io.update_inputs(self.inputs)
++        Logger.processInputs(f"Swerve/Module{self.index}", self.inputs)
++
++    def angle(self) -> Rotation2d:
++        return Rotation2d(self.inputs.turn_angle_rad)
++
++    def run(self, asked: SwerveModuleVelocity) -> SwerveModuleVelocity:
++        """Points the module and drives it; gives what it was asked, turned at most 90°."""
++        state = asked.optimize(self.angle())
++        self.io.set_turn_volts(
++            self.turn_pid.calculate(self.inputs.turn_angle_rad, state.angle.radians())
++        )
++        self.io.set_drive_volts(state.velocity * DRIVE_VOLTS_PER_MPS)
++        return state
++
++    def position(self) -> SwerveModulePosition:
++        return SwerveModulePosition(self.inputs.drive_position_m, self.angle())
++
++    def velocity(self) -> SwerveModuleVelocity:
++        return SwerveModuleVelocity(self.inputs.drive_velocity_mps, self.angle())
+diff --git a/subsystems/swerve/moduleio.py b/subsystems/swerve/moduleio.py
+new file mode 100644
+index 0000000..b0be6bd
+--- /dev/null
++++ b/subsystems/swerve/moduleio.py
+@@ -0,0 +1,31 @@
++"""What a swerve module reads from its SPARKs, and what any module's hardware does."""
++
++from dataclasses import dataclass
++
++from pykit.autolog import autolog
++
++
++@autolog
++@dataclass
++class ModuleIOInputs:
++    drive_position_m: float = 0.0
++    drive_velocity_mps: float = 0.0
++    drive_volts: float = 0.0
++    drive_current_a: float = 0.0
++    turn_angle_rad: float = 0.0  # 0 is straight ahead, counterclockwise is positive
++    turn_velocity_radps: float = 0.0
++    turn_volts: float = 0.0
++    turn_current_a: float = 0.0
++
++
++class ModuleIO:
++    """A module's hardware. This one has none: it changes nothing and reads nothing."""
++
++    def update_inputs(self, inputs: ModuleIOInputs) -> None:
++        pass
++
++    def set_drive_volts(self, volts: float) -> None:
++        pass
++
++    def set_turn_volts(self, volts: float) -> None:
++        pass
+diff --git a/subsystems/swerve/moduleioserver.py b/subsystems/swerve/moduleioserver.py
+new file mode 100644
+index 0000000..939733e
+--- /dev/null
++++ b/subsystems/swerve/moduleioserver.py
+@@ -0,0 +1,32 @@
++"""A MAXSwerve module's SPARKs, with mujocobiobuzz's server in the module's place."""
++
++import rev
++from wpimath import DCMotor
++
++from subsystems.swerve.moduleio import ModuleIOInputs
++from subsystems.swerve.moduleiospark import ModuleIOSpark
++from util.swervebridge import PERIOD_S, bridge
++
++
++class ModuleIOServer(ModuleIOSpark):
++    def __init__(self, index: int) -> None:
++        super().__init__(index)
++        self.index = index
++        # The SPARKs' simulations keep no hold on their motor models, so this does.
++        self.drive_motor = DCMotor.neo_vortex(1)
++        self.turn_motor = DCMotor.neo(1)
++        self.drive_sim = rev.SparkFlexSim(self.drive, self.drive_motor)
++        self.turn_sim = rev.SparkMaxSim(self.turn, self.turn_motor)
++        self.turn_encoder_sim = self.turn_sim.get_absolute_encoder_sim()
++
++    def update_inputs(self, inputs: ModuleIOInputs) -> None:
++        drive_pos, drive_rpm, turn_pos, turn_rpm = bridge().module(self.index)
++        # iterate moves each position on from where it is set by one loop's turning.
++        self.drive_sim.set_position(drive_pos - drive_rpm * PERIOD_S / 60)
++        self.drive_sim.iterate(drive_rpm, 12.0, PERIOD_S)
++        self.turn_sim.set_position(turn_pos - turn_rpm * PERIOD_S / 60)
++        self.turn_sim.iterate(turn_rpm, 12.0, PERIOD_S)
++        # The absolute encoder has its own simulation, which takes its reading as it is.
++        self.turn_encoder_sim.set_position(turn_pos)
++        self.turn_encoder_sim.set_velocity(turn_rpm)
++        super().update_inputs(inputs)
+diff --git a/subsystems/swerve/moduleiospark.py b/subsystems/swerve/moduleiospark.py
+new file mode 100644
+index 0000000..ed92769
+--- /dev/null
++++ b/subsystems/swerve/moduleiospark.py
+@@ -0,0 +1,54 @@
++"""A MAXSwerve module: a SPARK Flex driving, and a SPARK MAX turning it, the module's Through Bore
++Encoder plugged into the SPARK MAX."""
++
++import math
++
++import rev
++import wpilib
++
++from robots.spires2026 import CORNERS, DRIVE_REDUCTION, WHEEL_RADIUS_M
++from subsystems.swerve.moduleio import ModuleIO, ModuleIOInputs
++
++METRES_PER_MOTOR_TURN = 2 * math.pi * WHEEL_RADIUS_M / DRIVE_REDUCTION
++
++
++class ModuleIOSpark(ModuleIO):
++    def __init__(self, index: int) -> None:
++        corner = CORNERS[index]
++        self.offset_rad = corner.offset_rad
++        brushless = rev.SparkLowLevel.MotorType.BRUSHLESS
++        self.drive = rev.SparkFlex(wpilib.CANPort.CAN_S0, corner.drive_can_id, brushless)
++        self.turn = rev.SparkMax(wpilib.CANPort.CAN_S0, corner.turn_can_id, brushless)
++        turn_config = rev.SparkMaxConfig()
++        # The module turns the other way from its motor, and the encoder is a Through Bore V2.
++        turn_config.absolute_encoder.inverted(True)
++        turn_config.absolute_encoder.apply(
++            rev.AbsoluteEncoderConfig.Presets.rev_through_bore_encoder_v2()
++        )
++        self.turn.configure(
++            turn_config, rev.ResetMode.RESET_SAFE_PARAMETERS, rev.PersistMode.NO_PERSIST_PARAMETERS
++        )
++        self.drive_encoder = self.drive.get_encoder()
++        self.turn_encoder = self.turn.get_absolute_encoder()
++
++    def update_inputs(self, inputs: ModuleIOInputs) -> None:
++        inputs.drive_position_m = self.drive_encoder.get_position().get() * METRES_PER_MOTOR_TURN
++        inputs.drive_velocity_mps = (
++            self.drive_encoder.get_velocity().get() / 60 * METRES_PER_MOTOR_TURN
++        )
++        inputs.drive_volts = (
++            self.drive.get_applied_output().get() * self.drive.get_bus_voltage().get()
++        )
++        inputs.drive_current_a = self.drive.get_output_current().get()
++        # The encoder reads turns from 0 to 1, and the offset when the module points ahead.
++        turns = self.turn_encoder.get_position().get()
++        inputs.turn_angle_rad = math.remainder(turns * 2 * math.pi - self.offset_rad, 2 * math.pi)
++        inputs.turn_velocity_radps = self.turn_encoder.get_velocity().get() / 60 * 2 * math.pi
++        inputs.turn_volts = self.turn.get_applied_output().get() * self.turn.get_bus_voltage().get()
++        inputs.turn_current_a = self.turn.get_output_current().get()
++
++    def set_drive_volts(self, volts: float) -> None:
++        self.drive.set_voltage(volts)
++
++    def set_turn_volts(self, volts: float) -> None:
++        self.turn.set_voltage(volts)
+diff --git a/util/swervebridge.py b/util/swervebridge.py
+new file mode 100644
+index 0000000..7bfcfe6
+--- /dev/null
++++ b/util/swervebridge.py
+@@ -0,0 +1,37 @@
++"""Hands the state of the swerve robot on mujocobiobuzz's server to its SPARKs' simulations.
++Copy this file as it is: it is how the server stands in for the robot, not part of the robot."""
++
++import hal
++
++PERIOD_S = 0.02  # the robot's loop
++
++_bridge: "SwerveBridge | None" = None
++
++
++class SwerveBridge:
++    def __init__(self) -> None:
++        # The server fills these: each module's driving motor turns and RPM, its absolute
++        # encoder's turns and RPM, and the robot's heading and turning rate.
++        self.device = hal.SimDevice("SwerveBridge")
++        into_robot = hal.SimDevice.Direction.INPUT
++        self.modules = [
++            [
++                self.device.create_double(f"{field}{i}", into_robot, 0.0)
++                for field in ("drive_pos", "drive_rpm", "turn_pos", "turn_rpm")
++            ]
++            for i in range(4)
++        ]
++        self.yaw = self.device.create_double("yaw", into_robot, 0.0)
++        self.yaw_rate = self.device.create_double("yaw_rate", into_robot, 0.0)
++
++    def module(self, i: int) -> tuple[float, float, float, float]:
++        drive_pos, drive_rpm, turn_pos, turn_rpm = (v.get() for v in self.modules[i])
++        return drive_pos, drive_rpm, turn_pos, turn_rpm
++
++
++def bridge() -> SwerveBridge:
++    """The robot's one bridge: the server knows it by its name, so there is only one."""
++    global _bridge
++    if _bridge is None:
++        _bridge = SwerveBridge()
++    return _bridge

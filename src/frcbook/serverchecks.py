@@ -385,8 +385,32 @@ def l117(run: Run) -> Problems:
     return problems
 
 
+def angle_off(a: float, b: float) -> float:
+    """How far apart two module angles are, rad, a module pointed backwards driving the same."""
+    d = (a - b) % np.pi
+    return float(min(d, np.pi - d))
+
+
+def l120(run: Run) -> Problems:
+    # The left stick points the front left module: ahead from 3 s to 6 s, then left, where it
+    # stays once the stick rests at 8 s.
+    r = run.record
+    problems = []
+    for at, want, name in ((5.5, 0.0, "ahead"), (10.5, np.pi / 2, "left")):
+        off = angle_off(r.at("spires2026_fl_azimuth", at), want)
+        if off > np.radians(5):
+            problems.append(
+                f"the front left module was {np.degrees(off):.1f}° from {name} at {at} s"
+            )
+    rolled = (r.at("spires2026_fl_wheel", 6.0) - r.at("spires2026_fl_wheel", 3.0)) * 0.0381
+    if abs(rolled) < 1.0:
+        problems.append(f"the front left wheel rolled {rolled:.2f} m from 3 s to 6 s, not 1 m")
+    return problems
+
+
 SERVER = {"FRCPY_MODE": "server"}
 MOTOR = {"FRCPY_MODE": "server", "FRCPY_ROBOT": "motor"}
+SWERVE = {"FRCPY_MODE": "server", "FRCPY_ROBOT": "spires2026"}
 
 CHECKS: dict[str, Check] = {
     "l020": Check("romi", "drive", l020),
@@ -402,4 +426,5 @@ CHECKS: dict[str, Check] = {
     "l110": Check("motor", "drive", l110, MOTOR),
     "l115": Check("motor", "drive", l115, MOTOR, replay=True),
     "l117": Check("motor", "auto", l117, MOTOR),
+    "l120": Check("spires2026", "drive", l120, SWERVE),
 }
