@@ -6,6 +6,8 @@ requires-python = ">=3.15"
 dependencies = [
     "furo==2025.12.19",
     "myst-parser==5.1.0",
+    "numpy>=2.5.5",
+    "robotpy-wpilog==2027.0.0a8",
     "sphinx==9.1.0",
     "textstat==0.7.10",
 ]

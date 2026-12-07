@@ -1,0 +1,30 @@
+diff --git a/robot.py b/robot.py
+index 5ac95d3..3c2f45f 100644
+--- a/robot.py
++++ b/robot.py
+@@ -1,5 +1,6 @@
+ """The robot's code. Each lesson adds to it."""
+ 
++import romi
+ import wpilib
+ from pykit.loggedrobot import LoggedRobot
+ from pykit.logger import Logger
+@@ -15,9 +16,18 @@ class Robot(LoggedRobot):
+         Logger.addDataReciever(NT4Publisher())
+         Logger.start()
+         self.pad = wpilib.XboxController(0)
++        self.left_motor = romi.RomiMotor(0)
++        self.right_motor = romi.RomiMotor(1)
++        # The right motor faces the other way, so forward is backward for it.
++        self.right_motor.set_inverted(True)
++        self.drive = wpilib.DifferentialDrive(self.left_motor, self.right_motor)
+ 
+     def robot_periodic(self) -> None:
+         Logger.recordOutput("Sticks/LeftX", self.pad.get_left_x())
+         Logger.recordOutput("Sticks/LeftY", self.pad.get_left_y())
+         Logger.recordOutput("Sticks/RightX", self.pad.get_right_x())
+         Logger.recordOutput("Sticks/RightY", self.pad.get_right_y())
++
++    def teleop_periodic(self) -> None:
++        # Forward on a stick is negative, so the minus signs make forward and left positive.
++        self.drive.arcade_drive(-self.pad.get_left_y(), -self.pad.get_right_x())

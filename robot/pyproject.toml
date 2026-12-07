@@ -1,0 +1,33 @@
+# The robot project a student opens, and each lesson changes. It holds every package the lessons
+# use, so it is installed once, when getting started.
+
+[project]
+name = "robot"
+version = "0.0.0"
+requires-python = ">=3.15"
+dependencies = [
+  "robotpy[sim]==2027.0.0a8",
+  "robotpy-commands-v2==2027.0.0a8",
+  "robotpy-romi==2027.0.0a8",
+  "robotpy-rev==2027.0.0a9",
+  "robotpy-pykit",
+  "robotpy-pathplannerlib",
+  "photonlibpy",
+]
+
+[tool.uv]
+package = false
+
+# PyKit and PathPlanner moved to 2027 in msb-stitt's forks, from checkouts beside this repository
+# until the forks are pushed; PhotonVision's main of 2026-12-05, as its PyPI release does not
+# import on RobotPy 2027.0.0a8.
+[tool.uv.sources]
+robotpy-pykit = { path = "../../PyKit" }
+robotpy-pathplannerlib = { path = "../../pathplanner/pathplannerlib-python" }
+photonlibpy = { git = "https://github.com/PhotonVision/photonvision", rev = "1e1d2e56e", subdirectory = "photon-lib/py" }
+
+# What `robotpy sync` and `robotpy deploy` put on a Systemcore.
+[tool.robotpy]
+robotpy_version = "2027.0.0a8"
+components = ["commands2", "romi"]
+requires = ["robotpy-rev==2027.0.0a9"]

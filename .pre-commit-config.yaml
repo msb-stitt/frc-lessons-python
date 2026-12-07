@@ -4,10 +4,11 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
+      # A patch's blank context line is one space, which these would take away.
       - id: trailing-whitespace
-        exclude: ^\.docs/
+        exclude: ^(\.docs/|solutions/.*\.patch$)
       - id: end-of-file-fixer
-        exclude: ^\.docs/
+        exclude: ^(\.docs/|solutions/.*\.patch$)
       - id: check-merge-conflict
       - id: check-yaml
       - id: check-toml

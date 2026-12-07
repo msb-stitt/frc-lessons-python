@@ -36,6 +36,14 @@ rule order
   command = uv run python -m frcbook.order
   description = pages named, titled and listed in number order
 
+rule lessons
+  command = uv sync -q --frozen --project robot && uv run python -m frcbook.lessons test
+  description = each lesson's answer passes robotpy test
+
+rule server
+  command = uv sync -q --frozen --project robot && uv run python -m frcbook.lessons serve
+  description = each lesson's answer on mujocobiobuzz's server, from MUJOCOBIOBUZZ
+
 build lint: lint
 build fmt: fmt
 build typecheck: typecheck
@@ -44,7 +52,12 @@ build check-book: sphinx
 build check-wrap: wrap
 build check-reading: reading
 build check-order: order
+build check-lessons: lessons
+# Not in `check`: it needs a checkout of mujocobiobuzz's frcpy-swerve named by MUJOCOBIOBUZZ, and
+# runs each lesson for about 20 s.
+build check-server: server
 
-build check: phony lint fmt typecheck test check-book check-wrap check-reading check-order
+build check: phony lint fmt typecheck test check-book check-wrap check-reading check-order $
+  check-lessons
 
 default check

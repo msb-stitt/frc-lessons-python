@@ -1,0 +1,6 @@
+# What running the robot writes into the project.
+__pycache__/
+.venv/
+pyLogs/
+networktables.json
+simgui*.json

@@ -1,0 +1,22 @@
+diff --git a/robot.py b/robot.py
+index 4842796..5ac95d3 100644
+--- a/robot.py
++++ b/robot.py
+@@ -1,5 +1,6 @@
+ """The robot's code. Each lesson adds to it."""
+ 
++import wpilib
+ from pykit.loggedrobot import LoggedRobot
+ from pykit.logger import Logger
+ from pykit.networktables.nt4Publisher import NT4Publisher
+@@ -13,3 +14,10 @@ class Robot(LoggedRobot):
+         Logger.addDataReciever(WPILOGWriter())
+         Logger.addDataReciever(NT4Publisher())
+         Logger.start()
++        self.pad = wpilib.XboxController(0)
++
++    def robot_periodic(self) -> None:
++        Logger.recordOutput("Sticks/LeftX", self.pad.get_left_x())
++        Logger.recordOutput("Sticks/LeftY", self.pad.get_left_y())
++        Logger.recordOutput("Sticks/RightX", self.pad.get_right_x())
++        Logger.recordOutput("Sticks/RightY", self.pad.get_right_y())
