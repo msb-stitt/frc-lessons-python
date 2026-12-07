@@ -154,7 +154,7 @@ def serve(lesson: str, mujocobiobuzz: Path, keep: Path | None = None) -> bool:
         log = logs[-1] if logs else None
         replay = None
         if check.replay and log is not None:
-            replay = run_replay(work / "robot", log)
+            replay = run_replay(work / "robot", log, check.env)
         problems = check.run(record, log, replay)
     for p in problems:
         print(f"{lesson}: {p}", file=sys.stderr)  # noqa: T201 why it failed
@@ -162,11 +162,11 @@ def serve(lesson: str, mujocobiobuzz: Path, keep: Path | None = None) -> bool:
     return not problems
 
 
-def run_replay(project: Path, log: Path) -> Path | None:
+def run_replay(project: Path, log: Path, env: dict[str, str]) -> Path | None:
     """Runs the robot again on its log, as fast as the log is read, and gives the log the replay
     wrote. RobotPy calls a robot whose loop ends at the log's end an unexpected return, and exits
-    1, so the exit code says nothing here."""
-    env = os.environ | {"FRCPY_MODE": "replay", "FRCPY_REPLAY": str(log)}
+    1, so the exit code says nothing here. `env` is the run's, such as which robot it was."""
+    env = os.environ | env | {"FRCPY_MODE": "replay", "FRCPY_REPLAY": str(log)}
     with (project.parent / "replay.log").open("w") as out:
         try:
             subprocess.run(

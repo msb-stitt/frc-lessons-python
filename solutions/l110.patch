@@ -1,0 +1,131 @@
+diff --git a/robot.py b/robot.py
+index cded316..938d71a 100644
+--- a/robot.py
++++ b/robot.py
+@@ -3,6 +3,7 @@
+ import os
+ 
+ import commands2
++import rev
+ import wpilib
+ from pykit.loggedrobot import LoggedRobot
+ from pykit.logger import Logger
+@@ -18,11 +19,16 @@ from subsystems.vision.vision import Vision
+ from subsystems.vision.visionio import VisionIO
+ from subsystems.vision.visioniophoton import VisionIOPhoton
+ from subsystems.vision.visionioserver import VisionIOServer
++from util.motorbridge import MotorBridge
+ 
+ # "real" drives the Romi, with PhotonVision; "server" drives mujocobiobuzz's server in its place,
+ # with a camera simulated where the server has the Romi; "sim" drives WPILib's own simulation;
+ # "replay" runs the code again on the log FRCPY_REPLAY names.
+ MODE = os.environ.get("FRCPY_MODE", "real")
++# Which robot this is: "romi", or "motor", the example motor on its bench.
++ROBOT = os.environ.get("FRCPY_ROBOT", "romi")
++# The example motor's top speed asked for from a stick, rpm.
++MOTOR_TOP_RPM = 3000.0
+ 
+ 
+ class Robot(LoggedRobot):
+@@ -40,6 +46,31 @@ class Robot(LoggedRobot):
+             Logger.addDataReciever(NT4Publisher())
+         Logger.start()
+         self.pad = wpilib.XboxController(0)
++        if ROBOT == "motor":
++            self.make_motor()
++        else:
++            self.make_romi()
++        self.auto: commands2.Command | None = None
++
++    def make_motor(self) -> None:
++        self.motor = rev.SparkMax(
++            wpilib.CANPort.CAN_S0, 23, rev.SparkLowLevel.MotorType.BRUSHLESS
++        )
++        config = rev.SparkMaxConfig()
++        config.set_idle_mode(rev.SparkBaseConfig.IdleMode.COAST)
++        config.smart_current_limit(20)
++        # The SPARK holds the speed itself: a NEO turns 473 rpm a volt, and P adds 0.0002 of
++        # full output for each rpm it is short.
++        config.closed_loop.feed_forward.v(1.0 / 473.0)
++        config.closed_loop.pid(0.0002, 0.0, 0.0)
++        self.motor.configure(
++            config, rev.ResetMode.RESET_SAFE_PARAMETERS, rev.PersistMode.NO_PERSIST_PARAMETERS
++        )
++        self.motor_encoder = self.motor.get_encoder()
++        self.motor_controller = self.motor.get_closed_loop_controller()
++        self.motor_bridge = MotorBridge(self.motor) if MODE == "server" else None
++
++    def make_romi(self) -> None:
+         if MODE == "replay":
+             io = DriveIO()
+         elif MODE == "sim":
+@@ -59,7 +90,6 @@ class Robot(LoggedRobot):
+                 lambda: -self.pad.get_left_y(), lambda: -self.pad.get_right_x()
+             )
+         )
+-        self.auto: commands2.Command | None = None
+ 
+     def robot_periodic(self) -> None:
+         Logger.recordOutput("Sticks/LeftX", self.pad.get_left_x())
+@@ -67,10 +97,24 @@ class Robot(LoggedRobot):
+         Logger.recordOutput("Sticks/RightX", self.pad.get_right_x())
+         Logger.recordOutput("Sticks/RightY", self.pad.get_right_y())
+         commands2.CommandScheduler.get_instance().run()
++        if ROBOT == "motor":
++            Logger.recordOutput("Motor/Rpm", self.motor_encoder.get_velocity().get())
++            Logger.recordOutput("Motor/AppliedOutput", self.motor.get_applied_output().get())
++
++    def teleop_periodic(self) -> None:
++        if ROBOT == "motor":
++            rpm = -self.pad.get_left_y() * MOTOR_TOP_RPM
++            self.motor_controller.set_setpoint(rpm, rev.SparkBase.ControlType.VELOCITY)
++            Logger.recordOutput("Motor/AskedRpm", rpm)
++
++    def simulation_periodic(self) -> None:
++        if ROBOT == "motor" and self.motor_bridge is not None:
++            self.motor_bridge.update()
+ 
+     def autonomous_init(self) -> None:
+-        self.auto = self.drive.drive_distance(0.5)
+-        commands2.CommandScheduler.get_instance().schedule(self.auto)
++        if ROBOT == "romi":
++            self.auto = self.drive.drive_distance(0.5)
++            commands2.CommandScheduler.get_instance().schedule(self.auto)
+ 
+     def teleop_init(self) -> None:
+         if self.auto is not None:
+diff --git a/util/__init__.py b/util/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/util/motorbridge.py b/util/motorbridge.py
+new file mode 100644
+index 0000000..8668e2c
+--- /dev/null
++++ b/util/motorbridge.py
+@@ -0,0 +1,26 @@
++"""Hands the motor on mujocobiobuzz's bench to a SPARK MAX's simulation. Copy this file as it is:
++it is how the server stands in for the motor, not part of the robot."""
++
++import hal
++import rev
++from wpimath import DCMotor
++
++PERIOD_S = 0.02  # the robot's loop
++
++
++class MotorBridge:
++    def __init__(self, spark: rev.SparkMax) -> None:
++        # The SPARK's simulation keeps no hold on its motor model, so this does.
++        self.motor = DCMotor.neo(1)
++        self.sim = rev.SparkMaxSim(spark, self.motor)
++        # The server fills these with the motor's turns and speed.
++        self.device = hal.SimDevice("MotorBridge")
++        into_robot = hal.SimDevice.Direction.INPUT
++        self.rotations = self.device.create_double("rotations", into_robot, 0.0)
++        self.rpm = self.device.create_double("rpm", into_robot, 0.0)
++
++    def update(self) -> None:
++        rpm = self.rpm.get()
++        # iterate moves the position on from where it is set by one loop's turning.
++        self.sim.set_position(self.rotations.get() - rpm * PERIOD_S / 60.0)
++        self.sim.iterate(rpm, 12.0, PERIOD_S)

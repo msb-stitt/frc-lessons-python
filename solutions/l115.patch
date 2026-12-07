@@ -1,0 +1,295 @@
+diff --git a/robot.py b/robot.py
+index 938d71a..aa4effa 100644
+--- a/robot.py
++++ b/robot.py
+@@ -3,7 +3,6 @@
+ import os
+ 
+ import commands2
+-import rev
+ import wpilib
+ from pykit.loggedrobot import LoggedRobot
+ from pykit.logger import Logger
+@@ -15,11 +14,15 @@ from subsystems.drive.drive import Drive
+ from subsystems.drive.driveio import DriveIO
+ from subsystems.drive.driveioromi import DriveIORomi
+ from subsystems.drive.driveiosim import DriveIOSim
++from subsystems.motor.motor import Motor
++from subsystems.motor.motorio import MotorIO
++from subsystems.motor.motorioserver import MotorIOServer
++from subsystems.motor.motoriosim import MotorIOSim
++from subsystems.motor.motoriospark import MotorIOSpark
+ from subsystems.vision.vision import Vision
+ from subsystems.vision.visionio import VisionIO
+ from subsystems.vision.visioniophoton import VisionIOPhoton
+ from subsystems.vision.visionioserver import VisionIOServer
+-from util.motorbridge import MotorBridge
+ 
+ # "real" drives the Romi, with PhotonVision; "server" drives mujocobiobuzz's server in its place,
+ # with a camera simulated where the server has the Romi; "sim" drives WPILib's own simulation;
+@@ -53,22 +56,19 @@ class Robot(LoggedRobot):
+         self.auto: commands2.Command | None = None
+ 
+     def make_motor(self) -> None:
+-        self.motor = rev.SparkMax(
+-            wpilib.CANPort.CAN_S0, 23, rev.SparkLowLevel.MotorType.BRUSHLESS
+-        )
+-        config = rev.SparkMaxConfig()
+-        config.set_idle_mode(rev.SparkBaseConfig.IdleMode.COAST)
+-        config.smart_current_limit(20)
+-        # The SPARK holds the speed itself: a NEO turns 473 rpm a volt, and P adds 0.0002 of
+-        # full output for each rpm it is short.
+-        config.closed_loop.feed_forward.v(1.0 / 473.0)
+-        config.closed_loop.pid(0.0002, 0.0, 0.0)
+-        self.motor.configure(
+-            config, rev.ResetMode.RESET_SAFE_PARAMETERS, rev.PersistMode.NO_PERSIST_PARAMETERS
++        if MODE == "replay":
++            io: MotorIO = MotorIO()
++        elif MODE == "sim":
++            io = MotorIOSim()
++        elif MODE == "server":
++            io = MotorIOServer()
++        else:
++            io = MotorIOSpark()
++        self.motor = Motor(io)
++        # Forward on a stick is negative, so the minus sign makes up forward.
++        self.motor.set_default_command(
++            self.motor.rpm_command(lambda: -self.pad.get_left_y() * MOTOR_TOP_RPM)
+         )
+-        self.motor_encoder = self.motor.get_encoder()
+-        self.motor_controller = self.motor.get_closed_loop_controller()
+-        self.motor_bridge = MotorBridge(self.motor) if MODE == "server" else None
+ 
+     def make_romi(self) -> None:
+         if MODE == "replay":
+@@ -97,19 +97,6 @@ class Robot(LoggedRobot):
+         Logger.recordOutput("Sticks/RightX", self.pad.get_right_x())
+         Logger.recordOutput("Sticks/RightY", self.pad.get_right_y())
+         commands2.CommandScheduler.get_instance().run()
+-        if ROBOT == "motor":
+-            Logger.recordOutput("Motor/Rpm", self.motor_encoder.get_velocity().get())
+-            Logger.recordOutput("Motor/AppliedOutput", self.motor.get_applied_output().get())
+-
+-    def teleop_periodic(self) -> None:
+-        if ROBOT == "motor":
+-            rpm = -self.pad.get_left_y() * MOTOR_TOP_RPM
+-            self.motor_controller.set_setpoint(rpm, rev.SparkBase.ControlType.VELOCITY)
+-            Logger.recordOutput("Motor/AskedRpm", rpm)
+-
+-    def simulation_periodic(self) -> None:
+-        if ROBOT == "motor" and self.motor_bridge is not None:
+-            self.motor_bridge.update()
+ 
+     def autonomous_init(self) -> None:
+         if ROBOT == "romi":
+diff --git a/subsystems/drive/driveiosim.py b/subsystems/drive/driveiosim.py
+index f56525e..c6fe4c2 100644
+--- a/subsystems/drive/driveiosim.py
++++ b/subsystems/drive/driveiosim.py
+@@ -29,9 +29,7 @@ class DriveIOSim(DriveIO):
+         inputs.right_velocity_mps = self.sim.get_right_velocity()
+         # The state's heading counts on past a turn, as the Romi's gyro does.
+         inputs.heading_rad = self.sim.get_state()[int(DifferentialDrivetrainSim.State.HEADING)]
+-        inputs.yaw_rate_radps = (
+-            inputs.right_velocity_mps - inputs.left_velocity_mps
+-        ) / TRACK_M
++        inputs.yaw_rate_radps = (inputs.right_velocity_mps - inputs.left_velocity_mps) / TRACK_M
+ 
+     def set_throttles(self, left: float, right: float) -> None:
+         self.left_volts = left * BATTERY_VOLTS
+diff --git a/subsystems/motor/__init__.py b/subsystems/motor/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/subsystems/motor/motor.py b/subsystems/motor/motor.py
+new file mode 100644
+index 0000000..52a878f
+--- /dev/null
++++ b/subsystems/motor/motor.py
+@@ -0,0 +1,30 @@
++"""The example motor: asked for a speed, whatever its hardware."""
++
++from collections.abc import Callable
++
++import commands2
++from pykit.logger import Logger
++
++from subsystems.motor.motorio import MotorIO, MotorIOInputs
++
++
++class Motor(commands2.Subsystem):
++    def __init__(self, io: MotorIO) -> None:
++        super().__init__()
++        self.io = io
++        self.inputs = MotorIOInputs()
++        self.asked_rpm = 0.0
++
++    def periodic(self) -> None:
++        self.io.update_inputs(self.inputs)
++        Logger.processInputs("Motor", self.inputs)
++        Logger.recordOutput("Motor/AskedRpm", self.asked_rpm)
++        Logger.recordOutput("Motor/ShortRpm", self.asked_rpm - self.inputs.velocity_rpm)
++
++    def set_rpm(self, rpm: float) -> None:
++        self.asked_rpm = rpm
++        self.io.set_rpm(rpm)
++
++    def rpm_command(self, rpm: Callable[[], float]) -> commands2.Command:
++        """Keeps asking for the speed `rpm` gives, each loop."""
++        return self.run(lambda: self.set_rpm(rpm()))
+diff --git a/subsystems/motor/motorio.py b/subsystems/motor/motorio.py
+new file mode 100644
+index 0000000..cea8927
+--- /dev/null
++++ b/subsystems/motor/motorio.py
+@@ -0,0 +1,27 @@
++"""What the example motor reads from its SPARK MAX, and what any motor's hardware does."""
++
++from dataclasses import dataclass
++
++from pykit.autolog import autolog
++
++
++@autolog
++@dataclass
++class MotorIOInputs:
++    position_rot: float = 0.0
++    velocity_rpm: float = 0.0
++    applied_volts: float = 0.0
++    current_a: float = 0.0
++
++
++class MotorIO:
++    """A motor's hardware. This one has none: it changes nothing and reads nothing."""
++
++    def update_inputs(self, inputs: MotorIOInputs) -> None:
++        pass
++
++    def set_rpm(self, rpm: float) -> None:
++        pass
++
++    def set_volts(self, volts: float) -> None:
++        pass
+diff --git a/subsystems/motor/motorioserver.py b/subsystems/motor/motorioserver.py
+new file mode 100644
+index 0000000..fe73a43
+--- /dev/null
++++ b/subsystems/motor/motorioserver.py
+@@ -0,0 +1,15 @@
++"""The example motor's SPARK MAX, with mujocobiobuzz's bench in the motor's place."""
++
++from subsystems.motor.motorio import MotorIOInputs
++from subsystems.motor.motoriospark import MotorIOSpark
++from util.motorbridge import MotorBridge
++
++
++class MotorIOServer(MotorIOSpark):
++    def __init__(self) -> None:
++        super().__init__()
++        self.bridge = MotorBridge(self.spark)
++
++    def update_inputs(self, inputs: MotorIOInputs) -> None:
++        self.bridge.update()
++        super().update_inputs(inputs)
+diff --git a/subsystems/motor/motoriosim.py b/subsystems/motor/motoriosim.py
+new file mode 100644
+index 0000000..4947646
+--- /dev/null
++++ b/subsystems/motor/motoriosim.py
+@@ -0,0 +1,31 @@
++"""The example motor's SPARK MAX, turning a flywheel in WPILib's own simulation."""
++
++import math
++
++import rev
++from wpilib.simulation import FlywheelSim
++from wpimath import DCMotor, Models
++
++from subsystems.motor.motorio import MotorIOInputs
++from subsystems.motor.motoriospark import MotorIOSpark
++
++PERIOD_S = 0.02  # the robot's loop
++BATTERY_VOLTS = 12.0
++FLYWHEEL_KG_M2 = 0.000585  # a 1 lb wheel 4 in across
++
++
++class MotorIOSim(MotorIOSpark):
++    def __init__(self) -> None:
++        super().__init__()
++        # The SPARK's simulation keeps no hold on its motor model, so this does.
++        self.motor = DCMotor.neo(1)
++        plant = Models.flywheel_from_physical_constants(self.motor, FLYWHEEL_KG_M2, 1.0)
++        self.flywheel = FlywheelSim(plant, self.motor)
++        self.spark_sim = rev.SparkMaxSim(self.spark, self.motor)
++
++    def update_inputs(self, inputs: MotorIOInputs) -> None:
++        self.flywheel.set_input_voltage(self.spark_sim.get_applied_output() * BATTERY_VOLTS)
++        self.flywheel.update(PERIOD_S)
++        rpm = self.flywheel.get_angular_velocity() * 60.0 / (2 * math.pi)
++        self.spark_sim.iterate(rpm, BATTERY_VOLTS, PERIOD_S)
++        super().update_inputs(inputs)
+diff --git a/subsystems/motor/motoriospark.py b/subsystems/motor/motoriospark.py
+new file mode 100644
+index 0000000..be9fd6f
+--- /dev/null
++++ b/subsystems/motor/motoriospark.py
+@@ -0,0 +1,36 @@
++"""The example motor: a NEO on a SPARK MAX on CAN 23, which holds a speed itself."""
++
++import rev
++import wpilib
++
++from subsystems.motor.motorio import MotorIO, MotorIOInputs
++
++
++class MotorIOSpark(MotorIO):
++    def __init__(self) -> None:
++        self.spark = rev.SparkMax(wpilib.CANPort.CAN_S0, 23, rev.SparkLowLevel.MotorType.BRUSHLESS)
++        config = rev.SparkMaxConfig()
++        config.set_idle_mode(rev.SparkBaseConfig.IdleMode.COAST)
++        config.smart_current_limit(20)
++        # A NEO turns 473 rpm a volt, and P adds 0.0002 of full output for each rpm it is short.
++        config.closed_loop.feed_forward.v(1.0 / 473.0)
++        config.closed_loop.pid(0.0002, 0.0, 0.0)
++        self.spark.configure(
++            config, rev.ResetMode.RESET_SAFE_PARAMETERS, rev.PersistMode.NO_PERSIST_PARAMETERS
++        )
++        self.encoder = self.spark.get_encoder()
++        self.controller = self.spark.get_closed_loop_controller()
++
++    def update_inputs(self, inputs: MotorIOInputs) -> None:
++        inputs.position_rot = self.encoder.get_position().get()
++        inputs.velocity_rpm = self.encoder.get_velocity().get()
++        inputs.applied_volts = (
++            self.spark.get_applied_output().get() * self.spark.get_bus_voltage().get()
++        )
++        inputs.current_a = self.spark.get_output_current().get()
++
++    def set_rpm(self, rpm: float) -> None:
++        self.controller.set_setpoint(rpm, rev.SparkBase.ControlType.VELOCITY)
++
++    def set_volts(self, volts: float) -> None:
++        self.spark.set_voltage(volts)
+diff --git a/tests/test_motor.py b/tests/test_motor.py
+new file mode 100644
+index 0000000..97dfe3e
+--- /dev/null
++++ b/tests/test_motor.py
+@@ -0,0 +1,18 @@
++"""The example motor in WPILib's own simulation, with no robot around it."""
++
++import pytest
++from wpilib.simulation import DriverStationSim
++
++from subsystems.motor.motor import Motor
++from subsystems.motor.motoriosim import MotorIOSim
++
++
++def test_the_motor_reaches_the_speed_it_is_asked_for() -> None:
++    # A SPARK drives its motor only while the robot is enabled.
++    DriverStationSim.set_enabled(True)
++    DriverStationSim.notify_new_data()
++    motor = Motor(MotorIOSim())
++    for _ in range(100):  # 2 s
++        motor.set_rpm(1500.0)
++        motor.periodic()
++    assert motor.inputs.velocity_rpm == pytest.approx(1500.0, rel=0.03)

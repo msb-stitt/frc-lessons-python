@@ -1,0 +1,72 @@
+diff --git a/robot.py b/robot.py
+index aa4effa..28302a5 100644
+--- a/robot.py
++++ b/robot.py
+@@ -101,7 +101,9 @@ class Robot(LoggedRobot):
+     def autonomous_init(self) -> None:
+         if ROBOT == "romi":
+             self.auto = self.drive.drive_distance(0.5)
+-            commands2.CommandScheduler.get_instance().schedule(self.auto)
++        else:
++            self.auto = self.motor.sysid_command()
++        commands2.CommandScheduler.get_instance().schedule(self.auto)
+ 
+     def teleop_init(self) -> None:
+         if self.auto is not None:
+diff --git a/subsystems/motor/motor.py b/subsystems/motor/motor.py
+index 52a878f..9fbbb87 100644
+--- a/subsystems/motor/motor.py
++++ b/subsystems/motor/motor.py
+@@ -3,6 +3,8 @@
+ from collections.abc import Callable
+ 
+ import commands2
++import commands2.sysid
++import wpilib.sysid
+ from pykit.logger import Logger
+ 
+ from subsystems.motor.motorio import MotorIO, MotorIOInputs
+@@ -14,6 +16,20 @@ class Motor(commands2.Subsystem):
+         self.io = io
+         self.inputs = MotorIOInputs()
+         self.asked_rpm = 0.0
++        # SysId's tests, each logged by PyKit: the test running as an output, and the motor's
++        # volts and speed as the inputs above.
++        config = commands2.sysid.SysIdRoutine.Config(
++            record_state=lambda state: Logger.recordOutput(
++                "Motor/SysIdState", wpilib.sysid.SysIdRoutineLog.state_enum_to_string(state)
++            )
++        )
++        self.sysid = commands2.sysid.SysIdRoutine(
++            config,
++            commands2.sysid.SysIdRoutine.Mechanism(self.io.set_volts, self.log_nothing, self),
++        )
++
++    def log_nothing(self, log: wpilib.sysid.SysIdRoutineLog) -> None:
++        """PyKit has logged the motor already, in periodic."""
+ 
+     def periodic(self) -> None:
+         self.io.update_inputs(self.inputs)
+@@ -28,3 +44,22 @@ class Motor(commands2.Subsystem):
+     def rpm_command(self, rpm: Callable[[], float]) -> commands2.Command:
+         """Keeps asking for the speed `rpm` gives, each loop."""
+         return self.run(lambda: self.set_rpm(rpm()))
++
++    def sysid_command(self) -> commands2.Command:
++        """SysId's four tests, one after another, with the motor let to stop between them."""
++        forward = commands2.sysid.SysIdRoutine.Direction.FORWARD
++        reverse = commands2.sysid.SysIdRoutine.Direction.REVERSE
++        return commands2.cmd.sequence(
++            self.sysid.quasistatic(forward).with_timeout(3.0),
++            self.rest(),
++            self.sysid.quasistatic(reverse).with_timeout(3.0),
++            self.rest(),
++            self.sysid.dynamic(forward).with_timeout(1.5),
++            self.rest(),
++            self.sysid.dynamic(reverse).with_timeout(1.5),
++            self.rest(),
++        )
++
++    def rest(self) -> commands2.Command:
++        """No volts for 1 s, so the motor stops before the next test."""
++        return self.run(lambda: self.io.set_volts(0.0)).with_timeout(1.0)

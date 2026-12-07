@@ -176,15 +176,25 @@ def l060(run: Run) -> Problems:
     return problems
 
 
+def replay_problems(run: Run, name: str) -> Problems:
+    """An output the replay must give again, record for record, and where the two first part."""
+    real = run.log.get(f"/RealOutputs/{name}", [])
+    again = run.replay.get(f"/ReplayOutputs/{name}", [])
+    if len(real) >= 3 and real == again:
+        return []
+    first = next((i for i, (a, b) in enumerate(zip(real, again, strict=False)) if a != b), None)
+    where = (
+        "" if first is None else f", first at record {first}: {real[first]} against {again[first]}"
+    )
+    return [f"{name}: {len(real)} records, and the replay's {len(again)} differ{where}"]
+
+
 def l070(run: Run) -> Problems:
     # The replay reads the same inputs, so it computes the same outputs at the same times: the
     # throttles from the sticks, and the distance from the drive's inputs.
     problems = l060(run)
     for name in ("Drive/LeftThrottle", "Drive/RightThrottle", "Drive/DistanceM"):
-        real = run.log.get(f"/RealOutputs/{name}", [])
-        again = run.replay.get(f"/ReplayOutputs/{name}", [])
-        if len(real) < 3 or real != again:
-            problems.append(f"{name}: {len(real)} records, and the replay's {len(again)} differ")
+        problems += replay_problems(run, name)
     return problems
 
 
@@ -286,7 +296,97 @@ def l100(run: Run) -> Problems:
     return problems
 
 
+RPM = 2 * np.pi / 60  # rad/s
+
+
+def l110(run: Run, rpm_key: str = "/RealOutputs/Motor/Rpm") -> Problems:
+    # From 3 s to 6 s the left stick asks 0.444 of 3000 rpm, after XboxController's dead zone.
+    problems = []
+    asked = values(run.log, "/RealOutputs/Motor/AskedRpm")
+    if not asked or max(asked) < 1000:
+        return [f"Motor/AskedRpm reached {max(asked, default=0):.0f} rpm, not about 1333 rpm"]
+    want = max(asked)
+    got = run.record.at("motor_motor_speed", 5.5) / RPM
+    if abs(got - want) > 0.03 * want:
+        problems.append(
+            f"the flywheel turned at {got:.0f} rpm at 5.5 s, not within 3 % of {want:.0f}"
+        )
+    logged = values(run.log, rpm_key)
+    if not logged or abs(max(logged) - got) > 0.05 * want:
+        problems.append(
+            f"{rpm_key} reached {max(logged, default=0):.0f} rpm, the flywheel {got:.0f}"
+        )
+    return problems
+
+
+def l115(run: Run) -> Problems:
+    # The motor's speed is an input now, and a replay gives the same shortfall from it.
+    problems = l110(run, "/Motor/velocity_rpm")
+    if not run.replay:
+        return problems + ["the replay wrote no log"]
+    for name in ("Motor/AskedRpm", "Motor/ShortRpm"):
+        problems += replay_problems(run, name)
+    return problems
+
+
+# The server's bench: its NEO, 2.6 N m and 105 A at stall, 1.8 A free at 5676 rpm on 12 V, and a
+# flywheel of 0.5 × 1 lb × (2 in)², from mujocobiobuzz's frcserver.NEO and frc.BENCH.
+NEO_OHMS = 12.0 / 105.0
+NEO_NM_PER_A = 2.6 / 105.0
+NEO_V_PER_RADPS = (12.0 - NEO_OHMS * 1.8) / (5676 * RPM)
+FLYWHEEL_KG_M2 = 0.5 * 0.45359237 * 0.0508**2
+MODEL_KV = NEO_V_PER_RADPS * RPM  # V/rpm
+MODEL_KA = FLYWHEEL_KG_M2 * NEO_OHMS / NEO_NM_PER_A * RPM  # V/(rpm/s)
+SYSID_TESTS = ("quasistatic-forward", "quasistatic-reverse", "dynamic-forward", "dynamic-reverse")
+
+
+def held(records: list[tuple[float, object]], at: np.ndarray) -> np.ndarray:
+    """A logged value at each time, the last one written: PyKit writes a value when it changes."""
+    t = np.array([r[0] for r in records])
+    v = np.array([float(r[1]) for r in records])  # type: ignore[arg-type]
+    return v[np.clip(np.searchsorted(t, at, side="right") - 1, 0, len(v) - 1)]
+
+
+def fit_motor(log: Log) -> tuple[float, float, float]:
+    """kS, kV and kA fitted to the logged volts and speed while SysId ran a test, as SysId fits a
+    simple motor: v[k+1] = α v[k] + β V[k] + γ sgn(v[k]) by least squares, from which
+    dv/dt = A v + B V + C sgn(v) with A = ln(α)/dt and B = β A/(α − 1); then kV = −A/B,
+    kA = 1/B and kS = −γ/β. A difference of speeds for acceleration put kA 9 % to 17 % low."""
+    speed = log.get("/Motor/velocity_rpm", [])
+    t = np.array([r[0] for r in speed])
+    v = np.array([float(r[1]) for r in speed])  # type: ignore[arg-type]
+    volts = held(log["/Motor/applied_volts"], t)
+    states = log.get("/RealOutputs/Motor/SysIdState", [])
+    t_states = np.array([r[0] for r in states])
+    state = [states[max(i - 1, 0)][1] for i in np.searchsorted(t_states, t, side="right")]
+    testing = np.array([s in SYSID_TESTS for s in state])
+    use = testing[:-1] & testing[1:] & (np.abs(v[:-1]) > 50.0)
+    dt = float(np.median(np.diff(t)[use]))
+    x = np.column_stack([v[:-1][use], volts[:-1][use], np.sign(v[:-1][use])])
+    alpha, beta, gamma = np.linalg.lstsq(x, v[1:][use], rcond=None)[0]
+    a = np.log(alpha) / dt
+    b = beta * a / (alpha - 1)
+    return float(-gamma / beta), float(-a / b), float(1 / b)
+
+
+def l117(run: Run) -> Problems:
+    # The auto script's 15 s run SysId's four tests, and the volts and speed they log give back
+    # the bench's motor and flywheel.
+    states = {v for _, v in run.log.get("/RealOutputs/Motor/SysIdState", [])}
+    missing = [s for s in SYSID_TESTS if s not in states]
+    if missing:
+        return [f"Motor/SysIdState never showed {', '.join(missing)}"]
+    ks, kv, ka = fit_motor(run.log)
+    problems = []
+    if abs(kv - MODEL_KV) > 0.05 * MODEL_KV:
+        problems.append(f"kV fitted {kv:.6f} V/rpm, not within 5 % of the model's {MODEL_KV:.6f}")
+    if abs(ka - MODEL_KA) > 0.10 * MODEL_KA:
+        problems.append(f"kA fitted {ka:.3e} V/(rpm/s), not within 10 % of {MODEL_KA:.3e}")
+    return problems
+
+
 SERVER = {"FRCPY_MODE": "server"}
+MOTOR = {"FRCPY_MODE": "server", "FRCPY_ROBOT": "motor"}
 
 CHECKS: dict[str, Check] = {
     "l020": Check("romi", "drive", l020),
@@ -299,4 +399,7 @@ CHECKS: dict[str, Check] = {
     "l080": Check("romi", "drive", l080),
     "l090": Check("romi", "drive", l090, SERVER),
     "l100": Check("romi", "drive", l100, SERVER, server_args=("--at", "0.3,-0.2,0")),
+    "l110": Check("motor", "drive", l110, MOTOR),
+    "l115": Check("motor", "drive", l115, MOTOR, replay=True),
+    "l117": Check("motor", "auto", l117, MOTOR),
 }
