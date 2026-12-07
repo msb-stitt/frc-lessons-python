@@ -3,3 +3,7 @@ __pycache__/
 .pytest_cache/
 networktables.json
 *.wpilog
+simgui*.json
+# PyCharm: only the run configurations are shared
+.idea/*
+!.idea/runConfigurations/
