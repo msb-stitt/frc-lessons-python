@@ -1,0 +1,9 @@
+[project]
+name = "maxswerve-probe"
+version = "0.0.0"
+requires-python = ">=3.15"
+dependencies = [
+  "robotpy[sim]==2027.0.0a8",
+  "robotpy-commands-v2==2027.0.0a8",
+  "robotpy-rev==2027.0.0a9",
+]
