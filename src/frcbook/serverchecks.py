@@ -347,20 +347,26 @@ def held(records: list[tuple[float, object]], at: np.ndarray) -> np.ndarray:
     return v[np.clip(np.searchsorted(t, at, side="right") - 1, 0, len(v) - 1)]
 
 
-def fit_motor(log: Log) -> tuple[float, float, float]:
+def fit_motor(
+    log: Log,
+    speed_key: str = "/Motor/velocity_rpm",
+    volts_key: str = "/Motor/applied_volts",
+    state_key: str = "/RealOutputs/Motor/SysIdState",
+    least_speed: float = 50.0,
+) -> tuple[float, float, float]:
     """kS, kV and kA fitted to the logged volts and speed while SysId ran a test, as SysId fits a
     simple motor: v[k+1] = α v[k] + β V[k] + γ sgn(v[k]) by least squares, from which
     dv/dt = A v + B V + C sgn(v) with A = ln(α)/dt and B = β A/(α − 1); then kV = −A/B,
     kA = 1/B and kS = −γ/β. A difference of speeds for acceleration put kA 9 % to 17 % low."""
-    speed = log.get("/Motor/velocity_rpm", [])
+    speed = log.get(speed_key, [])
     t = np.array([r[0] for r in speed])
     v = np.array([float(r[1]) for r in speed])  # type: ignore[arg-type]
-    volts = held(log["/Motor/applied_volts"], t)
-    states = log.get("/RealOutputs/Motor/SysIdState", [])
+    volts = held(log[volts_key], t)
+    states = log.get(state_key, [])
     t_states = np.array([r[0] for r in states])
     state = [states[max(i - 1, 0)][1] for i in np.searchsorted(t_states, t, side="right")]
     testing = np.array([s in SYSID_TESTS for s in state])
-    use = testing[:-1] & testing[1:] & (np.abs(v[:-1]) > 50.0)
+    use = testing[:-1] & testing[1:] & (np.abs(v[:-1]) > least_speed)
     dt = float(np.median(np.diff(t)[use]))
     x = np.column_stack([v[:-1][use], volts[:-1][use], np.sign(v[:-1][use])])
     alpha, beta, gamma = np.linalg.lstsq(x, v[1:][use], rcond=None)[0]
@@ -449,6 +455,45 @@ def l140(run: Run) -> Problems:
     return problems
 
 
+# The server's 2026 robot: a NEO Vortex, 3.6 N m and 211 A at stall, 3.615 A free at 6784 rpm on
+# 12 V, through 5.5:1 to a 1.5 in wheel, on 45.36 kg; each driving motor's armature, 0.01 kg m²,
+# and each wheel's spin, 0.000363 kg m², add 28.56 kg at the wheels. From mujocobiobuzz's
+# frcserver.NEO_VORTEX and REV_GEARING and frc.SPIRES_2026, as frcpy.spike.sysid counted them.
+VORTEX_OHMS = 12.0 / 211.0
+VORTEX_NM_PER_A = 3.6 / 211.0
+VORTEX_V_PER_RADPS = (12.0 - VORTEX_OHMS * 3.615) / (6784 * RPM)
+SPIRES_REDUCTION = 5.5
+SPIRES_WHEEL_M = 0.0381
+SPIRES_KG = 45.359237 + 4 * (0.01 + 0.000363) / SPIRES_WHEEL_M**2
+MODEL_DRIVE_KV = VORTEX_V_PER_RADPS * SPIRES_REDUCTION / SPIRES_WHEEL_M  # V/(m/s)
+MODEL_DRIVE_KA = (  # V/(m/s²)
+    SPIRES_KG * VORTEX_OHMS * SPIRES_WHEEL_M / (4 * VORTEX_NM_PER_A * SPIRES_REDUCTION)
+)
+
+
+def l150(run: Run) -> Problems:
+    # The auto script's 15 s run SysId's four tests on the drive, and each driving motor's volts
+    # and speed give back the server's robot.
+    states = {v for _, v in run.log.get("/RealOutputs/Swerve/SysIdState", [])}
+    missing = [s for s in SYSID_TESTS if s not in states]
+    if missing:
+        return [f"Swerve/SysIdState never showed {', '.join(missing)}"]
+    problems = []
+    for i in range(4):
+        _, kv, ka = fit_motor(
+            run.log,
+            f"/Swerve/Module{i}/drive_velocity_mps",
+            f"/Swerve/Module{i}/drive_volts",
+            "/RealOutputs/Swerve/SysIdState",
+            0.05,
+        )
+        if abs(kv - MODEL_DRIVE_KV) > 0.03 * MODEL_DRIVE_KV:
+            problems.append(f"Module{i}'s kV fitted {kv:.3f} V/(m/s), not {MODEL_DRIVE_KV:.3f}")
+        if abs(ka - MODEL_DRIVE_KA) > 0.05 * MODEL_DRIVE_KA:
+            problems.append(f"Module{i}'s kA fitted {ka:.3f} V/(m/s²), not {MODEL_DRIVE_KA:.3f}")
+    return problems
+
+
 SERVER = {"FRCPY_MODE": "server"}
 MOTOR = {"FRCPY_MODE": "server", "FRCPY_ROBOT": "motor"}
 SWERVE = {"FRCPY_MODE": "server", "FRCPY_ROBOT": "spires2026"}
@@ -470,4 +515,5 @@ CHECKS: dict[str, Check] = {
     "l120": Check("spires2026", "drive", l120, SWERVE),
     "l130": Check("spires2026", "drive", l130, SWERVE),
     "l140": Check("spires2026", "drive", l140, SWERVE),
+    "l150": Check("spires2026", "auto", l150, SWERVE),
 }

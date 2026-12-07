@@ -1,0 +1,145 @@
+diff --git a/robot.py b/robot.py
+index 962bffa..28ac7ad 100644
+--- a/robot.py
++++ b/robot.py
+@@ -135,6 +135,8 @@ class Robot(LoggedRobot):
+             self.auto = self.drive.drive_distance(0.5)
+         elif ROBOT == "motor":
+             self.auto = self.motor.sysid_command()
++        else:
++            self.auto = self.swerve.sysid_command()
+         if self.auto is not None:
+             commands2.CommandScheduler.get_instance().schedule(self.auto)
+ 
+diff --git a/robots/spires2026.py b/robots/spires2026.py
+index 215e36e..679c1f5 100644
+--- a/robots/spires2026.py
++++ b/robots/spires2026.py
+@@ -14,6 +14,11 @@ VORTEX_FREE_RPM = 6784.0
+ WHEEL_FREE_SPEED_MPS = VORTEX_FREE_RPM / 60 * 2 * math.pi * WHEEL_RADIUS_M / DRIVE_REDUCTION
+ MAX_SPEED_MPS = 4.0 / 4.5 * WHEEL_FREE_SPEED_MPS  # Spires' top speed, short of free speed
+ MAX_TURN_RADPS = 2 * math.pi
++# What SysId gave for a driving motor, from L150's tests on mujocobiobuzz's server: volts to
++# start moving, for each m/s, and for each m/s².
++DRIVE_KS_V = 0.0
++DRIVE_KV_V_PER_MPS = 2.404
++DRIVE_KA_V_PER_MPS2 = 0.424
+ WHEEL_BASE_M = units.inches_to_meters(22.5)  # front wheels to back
+ TRACK_M = units.inches_to_meters(24.5)  # left wheels to right
+ 
+diff --git a/subsystems/swerve/module.py b/subsystems/swerve/module.py
+index 495c0a5..c8dac8c 100644
+--- a/subsystems/swerve/module.py
++++ b/subsystems/swerve/module.py
+@@ -31,3 +31,8 @@ class Module:
+ 
+     def velocity(self) -> SwerveModuleVelocity:
+         return SwerveModuleVelocity(self.inputs.drive_velocity_mps, self.angle())
++
++    def drive_volts(self, volts: float) -> None:
++        """Points the module straight ahead and puts volts on its driving motor."""
++        self.io.set_turn_angle(0.0)
++        self.io.set_drive_volts(volts)
+diff --git a/subsystems/swerve/moduleiospark.py b/subsystems/swerve/moduleiospark.py
+index c850e6c..1d8e8d7 100644
+--- a/subsystems/swerve/moduleiospark.py
++++ b/subsystems/swerve/moduleiospark.py
+@@ -6,11 +6,18 @@ import math
+ import rev
+ import wpilib
+ 
+-from robots.spires2026 import CORNERS, DRIVE_REDUCTION, WHEEL_RADIUS_M
++from robots.spires2026 import (
++    CORNERS,
++    DRIVE_KA_V_PER_MPS2,
++    DRIVE_KS_V,
++    DRIVE_KV_V_PER_MPS,
++    DRIVE_REDUCTION,
++    WHEEL_RADIUS_M,
++)
+ from subsystems.swerve.moduleio import ModuleIO, ModuleIOInputs
+ 
+ METRES_PER_MOTOR_TURN = 2 * math.pi * WHEEL_RADIUS_M / DRIVE_REDUCTION
+-VORTEX_RPM_PER_VOLT = 6784.0 / 12.0
++MPS_PER_RPM = METRES_PER_MOTOR_TURN / 60
+ 
+ 
+ class ModuleIOSpark(ModuleIO):
+@@ -24,10 +31,12 @@ class ModuleIOSpark(ModuleIO):
+         # Brake when stopped, and no more current than the breaker and the wheels' grip take.
+         drive_config.set_idle_mode(rev.SparkBaseConfig.IdleMode.BRAKE)
+         drive_config.smart_current_limit(50)
+-        # The SPARK holds the wheel's speed itself, in motor RPM: the volts the speed needs, and
+-        # more for each RPM it is short.
++        # The SPARK holds the wheel's speed itself, in motor RPM: the volts SysId says the speed
++        # needs, and more for each RPM it is short.
+         drive_config.closed_loop.set_feedback_sensor(rev.FeedbackSensor.PRIMARY_ENCODER)
+-        drive_config.closed_loop.feed_forward.v(1.0 / VORTEX_RPM_PER_VOLT)
++        drive_config.closed_loop.feed_forward.sva(
++            DRIVE_KS_V, DRIVE_KV_V_PER_MPS * MPS_PER_RPM, DRIVE_KA_V_PER_MPS2 * MPS_PER_RPM
++        )
+         drive_config.closed_loop.pid(0.0001, 0.0, 0.0)
+         self.drive.configure(
+             drive_config, rev.ResetMode.RESET_SAFE_PARAMETERS, rev.PersistMode.NO_PERSIST_PARAMETERS
+diff --git a/subsystems/swerve/swerve.py b/subsystems/swerve/swerve.py
+index c8d9264..f27b4f1 100644
+--- a/subsystems/swerve/swerve.py
++++ b/subsystems/swerve/swerve.py
+@@ -3,6 +3,8 @@
+ from collections.abc import Callable
+ 
+ import commands2
++import commands2.sysid
++import wpilib.sysid
+ from pykit.logger import Logger
+ from wpimath import (
+     ChassisVelocities,
+@@ -28,6 +30,17 @@ class Swerve(commands2.Subsystem):
+         self.gyro_inputs = GyroIOInputs()
+         self.kinematics = SwerveDrive4Kinematics(*(Translation2d(c.x_m, c.y_m) for c in CORNERS))
+         self.odometry = SwerveDrive4Odometry(self.kinematics, Rotation2d(), self.positions())
++        # SysId's tests on the driving motors, each module held straight ahead. PyKit logs them:
++        # the test running as an output, and each module's volts and speed as its inputs.
++        config = commands2.sysid.SysIdRoutine.Config(
++            record_state=lambda state: Logger.recordOutput(
++                "Swerve/SysIdState", wpilib.sysid.SysIdRoutineLog.state_enum_to_string(state)
++            )
++        )
++        self.sysid = commands2.sysid.SysIdRoutine(
++            config,
++            commands2.sysid.SysIdRoutine.Mechanism(self.drive_volts, self.log_nothing, self),
++        )
+ 
+     def positions(self) -> tuple[SwerveModulePosition, ...]:
+         return tuple(m.position() for m in self.modules)
+@@ -63,3 +76,30 @@ class Swerve(commands2.Subsystem):
+     ) -> commands2.Command:
+         """Keeps driving at the velocities the three functions give, m/s and rad/s, each loop."""
+         return self.run(lambda: self.drive(ChassisVelocities(forward(), left(), turn())))
++
++    def drive_volts(self, volts: float) -> None:
++        """Each module straight ahead, its driving motor at volts: SysId's drive."""
++        for m in self.modules:
++            m.drive_volts(volts)
++
++    def log_nothing(self, log: wpilib.sysid.SysIdRoutineLog) -> None:
++        """PyKit has logged the modules already, in periodic."""
++
++    def sysid_command(self) -> commands2.Command:
++        """SysId's four tests, one after another, with the robot let to stop between them."""
++        forward = commands2.sysid.SysIdRoutine.Direction.FORWARD
++        reverse = commands2.sysid.SysIdRoutine.Direction.REVERSE
++        return commands2.cmd.sequence(
++            self.sysid.quasistatic(forward).with_timeout(3.0),
++            self.rest(),
++            self.sysid.quasistatic(reverse).with_timeout(3.0),
++            self.rest(),
++            self.sysid.dynamic(forward).with_timeout(1.5),
++            self.rest(),
++            self.sysid.dynamic(reverse).with_timeout(1.5),
++            self.rest(),
++        )
++
++    def rest(self) -> commands2.Command:
++        """No volts for 1 s, so the robot stops before the next test."""
++        return self.run(lambda: self.drive_volts(0.0)).with_timeout(1.0)
