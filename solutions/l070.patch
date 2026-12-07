@@ -1,0 +1,51 @@
+diff --git a/robot.py b/robot.py
+index 01eaae5..f384c7e 100644
+--- a/robot.py
++++ b/robot.py
+@@ -7,25 +7,41 @@ import wpilib
+ from pykit.loggedrobot import LoggedRobot
+ from pykit.logger import Logger
+ from pykit.networktables.nt4Publisher import NT4Publisher
++from pykit.wpilog.wpilogreader import WPILOGReader
+ from pykit.wpilog.wpilogwriter import WPILOGWriter
+ 
+ from subsystems.drive.drive import Drive
++from subsystems.drive.driveio import DriveIO
+ from subsystems.drive.driveioromi import DriveIORomi
+ from subsystems.drive.driveiosim import DriveIOSim
+ 
+-# "real" drives the Romi, or the server in its place; "sim" drives WPILib's own simulation.
++# "real" drives the Romi, or the server in its place; "sim" drives WPILib's own simulation;
++# "replay" runs the code again on the log FRCPY_REPLAY names.
+ MODE = os.environ.get("FRCPY_MODE", "real")
+ 
+ 
+ class Robot(LoggedRobot):
+     def __init__(self) -> None:
+         super().__init__()
+-        # The log goes to a file in the folder `pyLogs`, and live to AdvantageScope.
+-        Logger.addDataReciever(WPILOGWriter())
+-        Logger.addDataReciever(NT4Publisher())
++        if MODE == "replay":
++            # Run as fast as the log can be read, and write a second log beside it.
++            self.useTiming = False
++            log = os.environ["FRCPY_REPLAY"]
++            Logger.setReplaySource(WPILOGReader(log))
++            Logger.addDataReciever(WPILOGWriter(log.removesuffix(".wpilog") + "_replay.wpilog"))
++        else:
++            # The log goes to a file in the folder `pyLogs`, and live to AdvantageScope.
++            Logger.addDataReciever(WPILOGWriter())
++            Logger.addDataReciever(NT4Publisher())
+         Logger.start()
+         self.pad = wpilib.XboxController(0)
+-        self.drive = Drive(DriveIOSim() if MODE == "sim" else DriveIORomi())
++        if MODE == "replay":
++            io = DriveIO()
++        elif MODE == "sim":
++            io = DriveIOSim()
++        else:
++            io = DriveIORomi()
++        self.drive = Drive(io)
+         # Forward on a stick is negative, so the minus signs make forward and left positive.
+         self.drive.set_default_command(
+             self.drive.arcade_command(

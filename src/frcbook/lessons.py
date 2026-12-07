@@ -33,6 +33,7 @@ STARTER_FILES = ("robot.py", "tests", "pyproject.toml", ".python-version", ".git
 SERVER_PORT = 3300
 SERVER_WAIT_S = 30.0  # s for the server to listen
 RUN_LIMIT_S = 120.0  # s a run on the server may take
+REPLAY_LIMIT_S = 60.0  # s a replay of a run may take
 
 
 def robot_dir() -> Path:
@@ -149,11 +150,37 @@ def serve(lesson: str, mujocobiobuzz: Path, keep: Path | None = None) -> bool:
                 server.kill()
             server_log.close()
         logs = sorted((work / "robot" / "pyLogs").glob("*.wpilog"))
-        problems = check.run(record, logs[-1] if logs else None)
+        log = logs[-1] if logs else None
+        replay = None
+        if check.replay and log is not None:
+            replay = run_replay(work / "robot", log)
+        problems = check.run(record, log, replay)
     for p in problems:
         print(f"{lesson}: {p}", file=sys.stderr)  # noqa: T201 why it failed
     print(f"{lesson}: on the server {'FAILED' if problems else 'passed'}")  # noqa: T201 the result is the data
     return not problems
+
+
+def run_replay(project: Path, log: Path) -> Path | None:
+    """Runs the robot again on its log, as fast as the log is read, and gives the log the replay
+    wrote. RobotPy calls a robot whose loop ends at the log's end an unexpected return, and exits
+    1, so the exit code says nothing here."""
+    env = os.environ | {"FRCPY_MODE": "replay", "FRCPY_REPLAY": str(log)}
+    with (project.parent / "replay.log").open("w") as out:
+        try:
+            subprocess.run(
+                [str(robot_python()), "-m", "robotpy", "sim", "--nogui"],
+                cwd=project,
+                env=env,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                timeout=REPLAY_LIMIT_S,
+            )
+        except subprocess.TimeoutExpired:
+            # A replay with no log to read never ends; it is no replay.
+            return None
+    replayed = log.with_name(log.stem + "_replay.wpilog")
+    return replayed if replayed.exists() else None
 
 
 def export(repo: Path) -> None:

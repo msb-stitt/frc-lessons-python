@@ -41,9 +41,12 @@ def read_record(path: Path) -> Record:
     return Record(rows[:, 0], {n: rows[:, i] for i, n in enumerate(names)})
 
 
-def read_log(path: Path) -> dict[str, list[tuple[float, object]]]:
+Log = dict[str, list[tuple[float, object]]]
+
+
+def read_log(path: Path) -> Log:
     """Each entry of a WPILOG: its records' times, s, and values, by the entry's name. A value
-    of a type the checks do not read is None."""
+    of a type the checks do not read is None. RobotPy 2027's records carry nanoseconds."""
     names: dict[int, tuple[str, str]] = {}
     out: dict[str, list[tuple[float, object]]] = {}
     for rec in DataLogReader(str(path)):
@@ -64,30 +67,49 @@ def read_log(path: Path) -> dict[str, list[tuple[float, object]]]:
                 value = list(rec.get_double_array())
             elif kind == "string":
                 value = rec.get_string()
-            out[name].append((rec.get_timestamp() / 1e6, value))
+            out[name].append((rec.get_timestamp() / 1e9, value))
     return out
 
 
-def values(log: dict[str, list[tuple[float, object]]], name: str) -> list[float]:
+def values(log: Log, name: str) -> list[float]:
     return [float(v) for _, v in log.get(name, []) if isinstance(v, int | float)]
 
 
 @dataclass(frozen=True)
+class Run:
+    """A lesson's run on the server: the server's record, the robot's log, and the log its
+    replay wrote, empty unless the check replays."""
+
+    record: Record
+    log: Log
+    replay: Log
+
+
+@dataclass(frozen=True)
 class Check:
+    """The server's robot and script, the test of a run, the robot's environment, and whether
+    the run's log is replayed."""
+
     robot: str
     script: str
-    test: Callable[[Record, dict[str, list[tuple[float, object]]]], Problems]
+    test: Callable[[Run], Problems]
     env: dict[str, str] = field(default_factory=dict)
+    replay: bool = False
 
-    def run(self, record: Path, log: Path | None) -> Problems:
+    def run(self, record: Path, log: Path | None, replay: Path | None) -> Problems:
         if not record.exists():
             return ["the server wrote no record"]
         if log is None:
             return ["the robot wrote no log"]
-        return self.test(read_record(record), read_log(log))
+        if self.replay and replay is None:
+            return ["the replay wrote no log"]
+        return self.test(
+            Run(read_record(record), read_log(log), read_log(replay) if replay else {})
+        )
 
 
-def l020(r: Record, log: dict[str, list[tuple[float, object]]]) -> Problems:
+def l020(run: Run) -> Problems:
+    log = run.log
     # The server pushes each stick half way; 2027's XboxController takes a 0.1 dead zone off.
     problems = []
     for name in ("LeftX", "LeftY", "RightX"):
@@ -99,7 +121,8 @@ def l020(r: Record, log: dict[str, list[tuple[float, object]]]) -> Problems:
     return problems
 
 
-def l030(r: Record, log: dict[str, list[tuple[float, object]]]) -> Problems:
+def l030(run: Run) -> Problems:
+    r = run.record
     # Forward from 3 s to 6 s, then the right stick left from 8 s to 11 s.
     problems = []
     forward = r.at("romi_x", 6.0) - r.at("romi_x", 3.0)
@@ -112,7 +135,8 @@ def l030(r: Record, log: dict[str, list[tuple[float, object]]]) -> Problems:
     return problems
 
 
-def l040(r: Record, log: dict[str, list[tuple[float, object]]]) -> Problems:
+def l040(run: Run) -> Problems:
+    r, log = run.record, run.log
     # Autonomous from 1 s to 16 s: 0.5 m forward on the encoders, then stopped.
     problems = []
     x = r.at("romi_x", 16.0)
@@ -128,10 +152,38 @@ def l040(r: Record, log: dict[str, list[tuple[float, object]]]) -> Problems:
     return problems
 
 
+def l060(run: Run) -> Problems:
+    problems = l030(run)
+    forward = run.record.at("romi_x", 6.0)
+    left = values(run.log, "/Drive/left_position_m")
+    if not left or abs(max(left) - forward) > 0.05:
+        problems.append(
+            f"Drive's left_position_m reached {max(left, default=0):.3f} m, "
+            f"not about {forward:.3f} m"
+        )
+    if not values(run.log, "/Drive/heading_rad"):
+        problems.append("Drive's heading_rad was not logged")
+    return problems
+
+
+def l070(run: Run) -> Problems:
+    # The replay reads the same inputs, so it computes the same outputs at the same times: the
+    # throttles from the sticks, and the distance from the drive's inputs.
+    problems = l060(run)
+    for name in ("Drive/LeftThrottle", "Drive/RightThrottle", "Drive/DistanceM"):
+        real = run.log.get(f"/RealOutputs/{name}", [])
+        again = run.replay.get(f"/ReplayOutputs/{name}", [])
+        if len(real) < 3 or real != again:
+            problems.append(f"{name}: {len(real)} records, and the replay's {len(again)} differ")
+    return problems
+
+
 CHECKS: dict[str, Check] = {
     "l020": Check("romi", "drive", l020),
     "l030": Check("romi", "drive", l030),
     "l040": Check("romi", "auto", l040),
     # The real Romi's lesson, run on the server in the Romi's place.
     "l050": Check("romi", "drive", l030),
+    "l060": Check("romi", "drive", l060),
+    "l070": Check("romi", "drive", l070, replay=True),
 }
