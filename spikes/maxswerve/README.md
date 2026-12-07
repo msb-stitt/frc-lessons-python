@@ -24,6 +24,11 @@ the tag unchanged, apart from these:
 - `robotcontainer.py` and the drive: with `FRCPY_SYSID` naming a folder, teleop runs SysId's
   quasistatic and dynamic tests on the drive once, each module held straight ahead, and
   `DataLogManager` writes their log there.
+- `robot.py`, `robotcontainer.py` and the drive: with `FRCPY_PYKIT` naming a folder as well,
+  the robot is PyKit's `LoggedRobot` and PyKit writes the log there instead: SysId's test state
+  through `record_state`, and each driving motor's volts, position and velocity as the drive's
+  outputs. Its dynamic tests reach SysId with few voltage samples, since PyKit writes a value
+  only when it changes.
 
 `pyproject.toml` and `uv.lock` pin RobotPy 2027.0.0a8 and `robotpy-rev` 2027.0.0a9 on
 Python 3.15.
@@ -47,3 +52,7 @@ SFR_SERVER=1 uv run robotpy sim --ws-client --nogui
 For the 2026 robot, give the server `--robot spires2026` and the robot
 `FRCPY_ROBOT=spires2026`. For the server's fast mode, add `--fast` to the server, and start the
 robot with `HALSIM_EXTENSIONS` naming `simableFrcRobots`' `build/lockstep/liblockstep.dylib`.
+
+PyKit is not a dependency of the project. With `FRCPY_PYKIT`, run the robot with
+`uv run --with-editable ../../../PyKit robotpy sim --ws-client --nogui`, from a checkout of
+`msb-stitt/PyKit`'s `wpilib-2027` beside this repository.

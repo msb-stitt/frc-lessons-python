@@ -11,6 +11,7 @@ import commands2
 import commands2.sysid
 import commands2.button
 import wpilib
+import wpilib.sysid
 import wpimath
 from wpimath import (
     DrivetrainSplineTrajectoryGenerator,
@@ -71,13 +72,28 @@ class RobotContainer:
 
         # With FRCPY_SYSID set, teleop runs SysId's tests on the drive once, each within the
         # 12 s frcserver's script keeps the robot enabled, and logs them with DataLogManager.
+        # With FRCPY_PYKIT set as well, PyKit logs them instead: the test state through
+        # record_state, and the motors as the drive's outputs.
         if os.environ.get("FRCPY_SYSID"):
-            wpilib.DataLogManager.start(os.environ["FRCPY_SYSID"])
+            if os.environ.get("FRCPY_PYKIT"):
+                from pykit.logger import Logger
+
+                config = commands2.sysid.SysIdRoutine.Config(
+                    record_state=lambda state: Logger.recordOutput(
+                        "Drive/SysIdState",
+                        wpilib.sysid.SysIdRoutineLog.state_enum_to_string(state),
+                    )
+                )
+                log = self.robot_drive.log_drive_none
+            else:
+                wpilib.DataLogManager.start(os.environ["FRCPY_SYSID"])
+                config = commands2.sysid.SysIdRoutine.Config()
+                log = self.robot_drive.log_drive
             routine = commands2.sysid.SysIdRoutine(
-                commands2.sysid.SysIdRoutine.Config(),
+                config,
                 commands2.sysid.SysIdRoutine.Mechanism(
                     self.robot_drive.set_drive_volts,
-                    self.robot_drive.log_drive,
+                    log,
                     self.robot_drive,
                     "drive",
                 ),

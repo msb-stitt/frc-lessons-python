@@ -5,13 +5,23 @@
 # the WPILib BSD license file in the root directory of this project.
 #
 
+import os
+
 import commands2
 import wpilib
 
 from robotcontainer import RobotContainer
 
+# With FRCPY_PYKIT set to a folder, the robot is PyKit's LoggedRobot and logs there.
+if os.environ.get("FRCPY_PYKIT"):
+    from pykit.loggedrobot import LoggedRobot as RobotBase
+    from pykit.logger import Logger
+    from pykit.wpilog.wpilogwriter import WPILOGWriter
+else:
+    RobotBase = wpilib.TimedRobot
 
-class Robot(wpilib.TimedRobot):
+
+class Robot(RobotBase):
     """
     The robot is configured to automatically run this class, and to call the
     methods corresponding to each mode, as described in the TimedRobot
@@ -25,6 +35,9 @@ class Robot(wpilib.TimedRobot):
         """
         super().__init__()
         self.autonomous_command = None
+        if os.environ.get("FRCPY_PYKIT"):
+            Logger.addDataReciever(WPILOGWriter(path=os.environ["FRCPY_PYKIT"]))
+            Logger.start()
 
         # Instantiate our RobotContainer.  This will perform all our button bindings,
         # and put our autonomous chooser on the dashboard.

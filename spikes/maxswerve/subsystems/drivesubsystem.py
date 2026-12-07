@@ -99,6 +99,14 @@ class DriveSubsystem(commands2.Subsystem):
             Rotation2d(self.gyro.get_yaw()),
             self._get_module_positions(),
         )
+        if os.environ.get("FRCPY_PYKIT"):
+            from pykit.logger import Logger
+
+            modules = (self.front_left, self.front_right, self.rear_left, self.rear_right)
+            for name, module in zip(("fl", "fr", "rl", "rr"), modules):
+                Logger.recordOutput(f"Drive/{name}/Volts", module.get_drive_volts())
+                Logger.recordOutput(f"Drive/{name}/PositionM", module.get_position().distance)
+                Logger.recordOutput(f"Drive/{name}/VelocityMPS", module.get_state().velocity)
 
     def set_drive_volts(self, volts: float) -> None:
         """SysId's drive: each module straight ahead, its driving SPARK at volts."""
@@ -112,6 +120,9 @@ class DriveSubsystem(commands2.Subsystem):
             log.motor(f"drive-{name}").voltage(module.get_drive_volts()).position(
                 module.get_position().distance
             ).velocity(module.get_state().velocity)
+
+    def log_drive_none(self, log: wpilib.sysid.SysIdRoutineLog) -> None:
+        """SysId's log when PyKit logs the motors in periodic instead."""
 
     def simulation_periodic(self) -> None:
         if self.bridge is None:
