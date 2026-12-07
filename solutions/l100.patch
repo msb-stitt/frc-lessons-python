@@ -1,0 +1,68 @@
+diff --git a/robot.py b/robot.py
+index e09bb3c..cded316 100644
+--- a/robot.py
++++ b/robot.py
+@@ -48,11 +48,11 @@ class Robot(LoggedRobot):
+             io = DriveIORomi()
+         self.drive = Drive(io)
+         if MODE == "real":
+-            self.vision = Vision(VisionIOPhoton())
++            self.vision = Vision(VisionIOPhoton(), self.drive.add_vision)
+         elif MODE == "server":
+-            self.vision = Vision(VisionIOServer())
++            self.vision = Vision(VisionIOServer(), self.drive.add_vision)
+         else:
+-            self.vision = Vision(VisionIO())
++            self.vision = Vision(VisionIO(), self.drive.add_vision)
+         # Forward on a stick is negative, so the minus signs make forward and left positive.
+         self.drive.set_default_command(
+             self.drive.arcade_command(
+diff --git a/subsystems/drive/drive.py b/subsystems/drive/drive.py
+index 59af185..afd83bb 100644
+--- a/subsystems/drive/drive.py
++++ b/subsystems/drive/drive.py
+@@ -30,6 +30,11 @@ class Drive(commands2.Subsystem):
+         )
+         Logger.recordOutput("Drive/Pose", self.pose())
+ 
++    def add_vision(self, pose: Pose2d, timestamp_s: float) -> None:
++        """Pulls the estimate toward a pose the tags gave, as it was when the picture was
++        taken."""
++        self.estimator.add_vision_measurement(pose, timestamp_s)
++
+     def pose(self) -> Pose2d:
+         return self.estimator.get_estimated_position()
+ 
+diff --git a/subsystems/vision/vision.py b/subsystems/vision/vision.py
+index 413c763..373833a 100644
+--- a/subsystems/vision/vision.py
++++ b/subsystems/vision/vision.py
+@@ -1,19 +1,25 @@
+-"""The vision: each pose the tags give, logged."""
++"""The vision: each pose the tags give, logged and handed on."""
++
++from collections.abc import Callable
+ 
+ import commands2
+ from pykit.logger import Logger
++from wpimath import Pose2d
+ 
+ from subsystems.vision.visionio import VisionIO, VisionIOInputs
+ 
+ 
+ class Vision(commands2.Subsystem):
+-    def __init__(self, io: VisionIO) -> None:
++    def __init__(self, io: VisionIO, consumer: Callable[[Pose2d, float], None]) -> None:
+         super().__init__()
+         self.io = io
++        # What each pose and the time its picture was taken are handed to.
++        self.consumer = consumer
+         self.inputs = VisionIOInputs()
+ 
+     def periodic(self) -> None:
+         self.io.update_inputs(self.inputs)
+         Logger.processInputs("Vision", self.inputs)
+-        for pose in self.inputs.poses:
++        for pose, timestamp_s in zip(self.inputs.poses, self.inputs.timestamps_s, strict=True):
+             Logger.recordOutput("Vision/Pose", pose)
++            self.consumer(pose, timestamp_s)

@@ -123,6 +123,7 @@ def serve(lesson: str, mujocobiobuzz: Path, keep: Path | None = None) -> bool:
                 check.script,
                 "--record",
                 str(record),
+                *check.server_args,
             ],
             stdout=server_log,
             stderr=subprocess.STDOUT,

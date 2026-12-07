@@ -8,6 +8,7 @@ half forward, 2 s with it half left, 3 s with the right stick half left, 2 s at 
 Its `auto` script is 15 s of autonomous.
 """
 
+import struct
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,6 +17,7 @@ import numpy as np
 from wpilog import DataLogReader
 
 Problems = list[str]
+SCRIPT_ENABLED_S = 1.0  # s into each of the server's scripts that the robot is enabled
 
 
 @dataclass(frozen=True)
@@ -26,7 +28,8 @@ class Record:
     fields: dict[str, np.ndarray]
 
     def at(self, name: str, t: float) -> float:
-        return float(self.fields[name][int(np.searchsorted(self.t, t))])
+        """A field's value at t s, or at the record's end if it ended sooner."""
+        return float(self.fields[name][min(int(np.searchsorted(self.t, t)), len(self.t) - 1)])
 
     def yaw(self, prefix: str) -> np.ndarray:
         """The chassis's heading, rad, unwrapped."""
@@ -67,6 +70,9 @@ def read_log(path: Path) -> Log:
                 value = list(rec.get_double_array())
             elif kind == "string":
                 value = rec.get_string()
+            elif kind == "struct:Pose2d":
+                # x m, y m and the rotation's rad, as WPILib's Pose2d struct packs them.
+                value = list(struct.unpack("<3d", bytes(rec.get_raw())))
             out[name].append((rec.get_timestamp() / 1e9, value))
     return out
 
@@ -95,6 +101,7 @@ class Check:
     test: Callable[[Run], Problems]
     env: dict[str, str] = field(default_factory=dict)
     replay: bool = False
+    server_args: tuple[str, ...] = ()
 
     def run(self, record: Path, log: Path | None, replay: Path | None) -> Problems:
         if not record.exists():
@@ -129,7 +136,10 @@ def l030(run: Run) -> Problems:
     if forward < 0.3:
         problems.append(f"the Romi went {forward:.3f} m forward on the left stick, not 0.3 m")
     yaw = r.yaw("romi_")
-    turned = float(yaw[np.searchsorted(r.t, 11.0)] - yaw[np.searchsorted(r.t, 8.0)])
+    turned = float(
+        yaw[min(int(np.searchsorted(r.t, 11.0)), len(r.t) - 1)]
+        - yaw[min(int(np.searchsorted(r.t, 8.0)), len(r.t) - 1)]
+    )
     if turned < 1.0:
         problems.append(f"the Romi turned {turned:.3f} rad left on the right stick, not 1 rad")
     return problems
@@ -154,7 +164,7 @@ def l040(run: Run) -> Problems:
 
 def l060(run: Run) -> Problems:
     problems = l030(run)
-    forward = run.record.at("romi_x", 6.0)
+    forward = run.record.at("romi_x", 6.0) - run.record.at("romi_x", 0.0)
     left = values(run.log, "/Drive/left_position_m")
     if not left or abs(max(left) - forward) > 0.05:
         problems.append(
@@ -178,6 +188,106 @@ def l070(run: Run) -> Problems:
     return problems
 
 
+def poses(log: Log, name: str) -> list[tuple[float, list[float]]]:
+    return [(t, v) for t, v in log.get(name, []) if isinstance(v, list)]
+
+
+def pose_problems(run: Run, name: str, at: float, within_m: float, within_rad: float) -> Problems:
+    """What is wrong with a logged pose against the server's place for the Romi at `at` s from
+    the script's start. The log's clock starts elsewhere, so the two are lined up where the
+    robot is first enabled, 1 s into each of the server's scripts."""
+    logged = poses(run.log, name)
+    if not logged:
+        return [f"{name} was not logged"]
+    r = run.record
+    enabled = next((t for t, v in run.log.get("/DriverStation/Enabled", []) if v is True), None)
+    if enabled is None:
+        return ["the robot was never enabled"]
+    t = enabled + (at - SCRIPT_ENABLED_S)
+    x, y, heading = next(v for tt, v in reversed(logged) if tt <= t)
+    true_x, true_y = r.at("romi_x", at), r.at("romi_y", at)
+    true_heading = float(r.yaw("romi_")[min(int(np.searchsorted(r.t, at)), len(r.t) - 1)])
+    off_m = float(np.hypot(x - true_x, y - true_y))
+    off_rad = abs(float(np.angle(np.exp(1j * (heading - true_heading)))))
+    problems = []
+    if off_m > within_m:
+        problems.append(
+            f"{name} was {off_m:.3f} m from the Romi at {at} s, not within {within_m} m"
+        )
+    if off_rad > within_rad:
+        problems.append(f"{name} was {off_rad:.3f} rad off the Romi's heading at {at} s")
+    return problems
+
+
+def script_time(run: Run) -> Callable[[float], float] | None:
+    """Turns a time on the log's clock into s from the start of the server's script."""
+    enabled = next((t for t, v in run.log.get("/DriverStation/Enabled", []) if v is True), None)
+    if enabled is None:
+        return None
+    return lambda t: t - enabled + SCRIPT_ENABLED_S
+
+
+def offsets_m(run: Run, name: str) -> list[float]:
+    """How far each logged pose was from where the server had the Romi when it was logged."""
+    to_script = script_time(run)
+    if to_script is None:
+        return []
+    r = run.record
+    out = []
+    for t, (x, y, _) in poses(run.log, name):
+        i = min(int(np.searchsorted(r.t, to_script(t))), len(r.t) - 1)
+        out.append(float(np.hypot(x - r.fields["romi_x"][i], y - r.fields["romi_y"][i])))
+    return out
+
+
+def l080(run: Run) -> Problems:
+    # After the forward drive, and again after the turn.
+    return (
+        l060(run)
+        + pose_problems(run, "/RealOutputs/Drive/Pose", 7.0, 0.03, 0.02)
+        + pose_problems(run, "/RealOutputs/Drive/Pose", 12.0, 0.03, 0.02)
+    )
+
+
+def l090(run: Run) -> Problems:
+    # The tags are seen while the Romi faces the wall, before and through the start of its turn.
+    problems = l080(run)
+    offs = offsets_m(run, "/RealOutputs/Vision/Pose")
+    if len(offs) < 50:
+        problems.append(f"the tags gave {len(offs)} poses, not 50 or more")
+    elif float(np.median(offs)) > 0.03 or max(offs) > 0.2:
+        problems.append(
+            f"the tags' poses were {np.median(offs):.3f} m from the Romi at the median and "
+            f"{max(offs):.3f} m at most, not within 0.03 m and 0.2 m"
+        )
+    return problems
+
+
+def l100(run: Run) -> Problems:
+    # The Romi starts 0.36 m from where its code thinks, and the tags it sees while it stands
+    # still for its first 2 s pull the estimate to it; the wheels alone would stay 0.36 m off.
+    problems = l060(run)
+    to_script = script_time(run)
+    logged = poses(run.log, "/RealOutputs/Drive/Pose")
+    if to_script is None or not logged:
+        return problems + ["Drive/Pose was not logged, or the robot was never enabled"]
+    r = run.record
+    late = []
+    for t, (x, y, _) in logged:
+        st = to_script(t)
+        if 4.0 <= st <= 13.0:
+            i = min(int(np.searchsorted(r.t, st)), len(r.t) - 1)
+            late.append(float(np.hypot(x - r.fields["romi_x"][i], y - r.fields["romi_y"][i])))
+    if not late or max(late) > 0.05:
+        problems.append(
+            f"from 4 s on, Drive/Pose was {max(late, default=0):.3f} m from the Romi at most, "
+            "not within 0.05 m"
+        )
+    return problems
+
+
+SERVER = {"FRCPY_MODE": "server"}
+
 CHECKS: dict[str, Check] = {
     "l020": Check("romi", "drive", l020),
     "l030": Check("romi", "drive", l030),
@@ -186,4 +296,7 @@ CHECKS: dict[str, Check] = {
     "l050": Check("romi", "drive", l030),
     "l060": Check("romi", "drive", l060),
     "l070": Check("romi", "drive", l070, replay=True),
+    "l080": Check("romi", "drive", l080),
+    "l090": Check("romi", "drive", l090, SERVER),
+    "l100": Check("romi", "drive", l100, SERVER, server_args=("--at", "0.3,-0.2,0")),
 }

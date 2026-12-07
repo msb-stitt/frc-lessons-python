@@ -1,0 +1,56 @@
+diff --git a/subsystems/drive/drive.py b/subsystems/drive/drive.py
+index 216c34a..59af185 100644
+--- a/subsystems/drive/drive.py
++++ b/subsystems/drive/drive.py
+@@ -5,6 +5,7 @@ from collections.abc import Callable
+ import commands2
+ import wpilib
+ from pykit.logger import Logger
++from wpimath import DifferentialDrivePoseEstimator, Pose2d, Rotation2d
+ 
+ from subsystems.drive.driveio import DriveIO, DriveIOInputs
+ 
+@@ -15,11 +16,22 @@ class Drive(commands2.Subsystem):
+         self.io = io
+         self.inputs = DriveIOInputs()
+         self.start_m = 0.0
++        # Where the Romi is on the floor, worked out from its wheels and its gyro.
++        self.estimator = DifferentialDrivePoseEstimator(Rotation2d(), 0.0, 0.0, Pose2d())
+ 
+     def periodic(self) -> None:
+         self.io.update_inputs(self.inputs)
+         Logger.processInputs("Drive", self.inputs)
+         Logger.recordOutput("Drive/DistanceM", self.distance_m())
++        self.estimator.update(
++            Rotation2d(self.inputs.heading_rad),
++            self.inputs.left_position_m,
++            self.inputs.right_position_m,
++        )
++        Logger.recordOutput("Drive/Pose", self.pose())
++
++    def pose(self) -> Pose2d:
++        return self.estimator.get_estimated_position()
+ 
+     def arcade(self, forward: float, turn: float) -> None:
+         speeds = wpilib.DifferentialDrive.arcade_drive_ik(forward, turn, True)
+diff --git a/tests/test_drive.py b/tests/test_drive.py
+index e11f9fb..1ed2f14 100644
+--- a/tests/test_drive.py
++++ b/tests/test_drive.py
+@@ -20,3 +20,16 @@ def test_the_right_stick_left_turns_the_romi_left() -> None:
+         drive.arcade(0.0, 0.5)
+         drive.periodic()
+     assert drive.inputs.heading_rad > 0.2
++
++
++def test_the_pose_follows_the_wheels_forward_and_the_gyro_round() -> None:
++    drive = Drive(DriveIOSim())
++    for _ in range(50):
++        drive.arcade(0.5, 0.0)
++        drive.periodic()
++    assert drive.pose().x > 0.05
++    assert abs(drive.pose().y) < 0.01
++    for _ in range(10):
++        drive.arcade(0.0, 0.5)
++        drive.periodic()
++    assert drive.pose().rotation().radians() > 0.1

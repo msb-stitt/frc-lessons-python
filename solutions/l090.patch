@@ -1,0 +1,184 @@
+diff --git a/robot.py b/robot.py
+index f384c7e..e09bb3c 100644
+--- a/robot.py
++++ b/robot.py
+@@ -14,8 +14,13 @@ from subsystems.drive.drive import Drive
+ from subsystems.drive.driveio import DriveIO
+ from subsystems.drive.driveioromi import DriveIORomi
+ from subsystems.drive.driveiosim import DriveIOSim
++from subsystems.vision.vision import Vision
++from subsystems.vision.visionio import VisionIO
++from subsystems.vision.visioniophoton import VisionIOPhoton
++from subsystems.vision.visionioserver import VisionIOServer
+ 
+-# "real" drives the Romi, or the server in its place; "sim" drives WPILib's own simulation;
++# "real" drives the Romi, with PhotonVision; "server" drives mujocobiobuzz's server in its place,
++# with a camera simulated where the server has the Romi; "sim" drives WPILib's own simulation;
+ # "replay" runs the code again on the log FRCPY_REPLAY names.
+ MODE = os.environ.get("FRCPY_MODE", "real")
+ 
+@@ -42,6 +47,12 @@ class Robot(LoggedRobot):
+         else:
+             io = DriveIORomi()
+         self.drive = Drive(io)
++        if MODE == "real":
++            self.vision = Vision(VisionIOPhoton())
++        elif MODE == "server":
++            self.vision = Vision(VisionIOServer())
++        else:
++            self.vision = Vision(VisionIO())
+         # Forward on a stick is negative, so the minus signs make forward and left positive.
+         self.drive.set_default_command(
+             self.drive.arcade_command(
+diff --git a/subsystems/vision/__init__.py b/subsystems/vision/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/subsystems/vision/tags.py b/subsystems/vision/tags.py
+new file mode 100644
+index 0000000..f9f25e2
+--- /dev/null
++++ b/subsystems/vision/tags.py
+@@ -0,0 +1,16 @@
++"""Where the AprilTags are: three 36h11 tags on a wall 1.5 m ahead of the Romi's start, facing
++it, their centres 0.1 m up and 0.5 m apart."""
++
++import math
++
++from robotpy_fields import Field, FieldTag
++from wpimath import Pose3d, Rotation3d, Transform3d, Translation3d
++
++TAGS = [
++    FieldTag(1, Pose3d(1.5, 0.5, 0.1, Rotation3d(0.0, 0.0, math.pi))),
++    FieldTag(2, Pose3d(1.5, 0.0, 0.1, Rotation3d(0.0, 0.0, math.pi))),
++    FieldTag(3, Pose3d(1.5, -0.5, 0.1, Rotation3d(0.0, 0.0, math.pi))),
++]
++LAYOUT = Field("romi-wall", "2027", "none", None, 3.0, 2.0, "frc", TAGS)
++# The camera 0.07 m ahead of the Romi's centre and 0.1 m up, looking straight ahead.
++ROBOT_TO_CAMERA = Transform3d(Translation3d(0.07, 0.0, 0.1), Rotation3d())
+diff --git a/subsystems/vision/vision.py b/subsystems/vision/vision.py
+new file mode 100644
+index 0000000..413c763
+--- /dev/null
++++ b/subsystems/vision/vision.py
+@@ -0,0 +1,19 @@
++"""The vision: each pose the tags give, logged."""
++
++import commands2
++from pykit.logger import Logger
++
++from subsystems.vision.visionio import VisionIO, VisionIOInputs
++
++
++class Vision(commands2.Subsystem):
++    def __init__(self, io: VisionIO) -> None:
++        super().__init__()
++        self.io = io
++        self.inputs = VisionIOInputs()
++
++    def periodic(self) -> None:
++        self.io.update_inputs(self.inputs)
++        Logger.processInputs("Vision", self.inputs)
++        for pose in self.inputs.poses:
++            Logger.recordOutput("Vision/Pose", pose)
+diff --git a/subsystems/vision/visionio.py b/subsystems/vision/visionio.py
+new file mode 100644
+index 0000000..f12fc87
+--- /dev/null
++++ b/subsystems/vision/visionio.py
+@@ -0,0 +1,23 @@
++"""What the vision reads from its camera, and what any camera does."""
++
++from dataclasses import dataclass, field
++
++from pykit.autolog import autolog
++from wpimath import Pose2d
++
++
++@autolog
++@dataclass
++class VisionIOInputs:
++    connected: bool = False
++    # Each pose the tags gave since the last loop, when the camera took it, and how many tags.
++    poses: list[Pose2d] = field(default_factory=list)
++    timestamps_s: list[float] = field(default_factory=list)
++    tag_counts: list[int] = field(default_factory=list)
++
++
++class VisionIO:
++    """A camera. This one has none: it sees nothing."""
++
++    def update_inputs(self, inputs: VisionIOInputs) -> None:
++        pass
+diff --git a/subsystems/vision/visioniophoton.py b/subsystems/vision/visioniophoton.py
+new file mode 100644
+index 0000000..3bd8536
+--- /dev/null
++++ b/subsystems/vision/visioniophoton.py
+@@ -0,0 +1,26 @@
++"""A camera on PhotonVision, and the Romi's pose from the tags it sees."""
++
++from photonlibpy import PhotonCamera, PhotonPoseEstimator
++
++from subsystems.vision.tags import LAYOUT, ROBOT_TO_CAMERA
++from subsystems.vision.visionio import VisionIO, VisionIOInputs
++
++
++class VisionIOPhoton(VisionIO):
++    def __init__(self) -> None:
++        self.camera = PhotonCamera("romi")
++        self.estimator = PhotonPoseEstimator(LAYOUT, ROBOT_TO_CAMERA)
++
++    def update_inputs(self, inputs: VisionIOInputs) -> None:
++        inputs.connected = self.camera.isConnected()
++        inputs.poses, inputs.timestamps_s, inputs.tag_counts = [], [], []
++        for result in self.camera.getAllUnreadResults():
++            # More than one tag gives the best pose; with one, take the least doubtful.
++            estimate = self.estimator.estimateCoprocMultiTagPose(
++                result
++            ) or self.estimator.estimateLowestAmbiguityPose(result)
++            if estimate is None:
++                continue
++            inputs.poses.append(estimate.estimatedPose.to_pose2d())
++            inputs.timestamps_s.append(estimate.timestampSeconds)
++            inputs.tag_counts.append(len(estimate.targetsUsed))
+diff --git a/subsystems/vision/visionioserver.py b/subsystems/vision/visionioserver.py
+new file mode 100644
+index 0000000..dd639b1
+--- /dev/null
++++ b/subsystems/vision/visionioserver.py
+@@ -0,0 +1,35 @@
++"""A simulated PhotonVision camera, told where mujocobiobuzz's server has the Romi."""
++
++import hal
++from photonlibpy.simulation import PhotonCameraSim, SimCameraProperties, VisionSystemSim
++from wpimath import Pose2d, Rotation2d
++
++from subsystems.vision.tags import LAYOUT, ROBOT_TO_CAMERA
++from subsystems.vision.visionio import VisionIOInputs
++from subsystems.vision.visioniophoton import VisionIOPhoton
++
++
++class VisionIOServer(VisionIOPhoton):
++    def __init__(self) -> None:
++        super().__init__()
++        # The server fills these with where the Romi is on its floor.
++        self.place = hal.SimDevice("FieldPose")
++        into_robot = hal.SimDevice.Direction.INPUT
++        self.x = self.place.create_double("x", into_robot, 0.0)
++        self.y = self.place.create_double("y", into_robot, 0.0)
++        self.yaw = self.place.create_double("yaw", into_robot, 0.0)
++        # A camera like the Romi's: 640 by 480, 75 degrees across the diagonal, 30 frames a second.
++        props = SimCameraProperties()
++        props.setCalibrationFromFOV(640, 480, fovDiag=Rotation2d.from_degrees(75.0))
++        props.setCalibError(0.25, 0.08)
++        props.setFPS(30.0)
++        self.sim = VisionSystemSim("romi")
++        self.sim.addAprilTags(LAYOUT)
++        camera_sim = PhotonCameraSim(self.camera, props, LAYOUT)
++        camera_sim.enableRawStream(False)
++        camera_sim.enableProcessedStream(False)
++        self.sim.addCamera(camera_sim, ROBOT_TO_CAMERA)
++
++    def update_inputs(self, inputs: VisionIOInputs) -> None:
++        self.sim.update(Pose2d(self.x.get(), self.y.get(), Rotation2d(self.yaw.get())))
++        super().update_inputs(inputs)
