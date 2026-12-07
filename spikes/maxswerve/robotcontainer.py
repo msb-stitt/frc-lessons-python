@@ -113,6 +113,56 @@ class RobotContainer:
                 )
             )
 
+        # With FRCPY_PATH naming a folder, teleop follows PathPlanner's example paths Pickup and
+        # then Score once, from Pickup's start, and DataLogManager logs there, with PathPlanner's
+        # target and current poses from NetworkTables.
+        if os.environ.get("FRCPY_PATH"):
+            self.robot_drive.set_default_command(self.follow_paths(["Pickup", "Score"]))
+
+    def follow_paths(self, names: list[str]) -> commands2.Command:
+        """Configures PathPlanner's AutoBuilder for the drive and follows the named paths."""
+        from pathplannerlib.auto import AutoBuilder
+        from pathplannerlib.config import ModuleConfig, PIDConstants, RobotConfig
+        from pathplannerlib.controller import PPHolonomicDriveController
+        from pathplannerlib.path import PathPlannerPath
+
+        from constants import ModuleConstants
+
+        wpilib.DataLogManager.start(os.environ["FRCPY_PATH"])
+        # The server's REV robot: 61 kg, and its moment of inertia a uniform 0.94 m square's,
+        # assumed. The wheels' friction is the model's, 1.2; the drive motor's current limit is
+        # configs.py's.
+        config = RobotConfig(
+            61.0,
+            61.0 * (0.94**2 + 0.94**2) / 12,
+            ModuleConfig(
+                ModuleConstants.WHEEL_DIAMETER_METERS / 2,
+                DriveConstants.MAX_SPEED_METERS_PER_SECOND,
+                1.2,
+                wpimath.DCMotor.neo(1).with_reduction(ModuleConstants.DRIVING_MOTOR_REDUCTION),
+                50.0,
+                1,
+            ),
+            list(DriveConstants.DRIVE_KINEMATICS.get_modules()),
+        )
+        AutoBuilder.configure(
+            self.robot_drive.get_pose,
+            self.robot_drive.reset_odometry,
+            self.robot_drive.get_robot_relative_velocities,
+            self.robot_drive.drive_robot_relative,
+            PPHolonomicDriveController(PIDConstants(5.0, 0.0, 0.0), PIDConstants(5.0, 0.0, 0.0)),
+            config,
+            lambda: False,
+            self.robot_drive,
+        )
+        paths = [PathPlannerPath.fromPathFile(name) for name in names]
+        start = paths[0].getStartingHolonomicPose()
+        return commands2.cmd.sequence(
+            commands2.InstantCommand(lambda: self.robot_drive.reset_odometry(start)),
+            *[AutoBuilder.followPath(path) for path in paths],
+            self.robot_drive.run(lambda: self.robot_drive.drive(0, 0, 0, False)),
+        )
+
     def configure_button_bindings(self) -> None:
         """
         Use this method to define your button->command mappings. Buttons can be

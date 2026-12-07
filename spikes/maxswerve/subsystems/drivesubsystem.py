@@ -191,6 +191,23 @@ class DriveSubsystem(commands2.Subsystem):
         self.rear_left.set_desired_state(rl)
         self.rear_right.set_desired_state(rr)
 
+    def get_robot_relative_velocities(self) -> ChassisVelocities:
+        """Returns the robot's velocities, robot relative, from its modules' states."""
+        return DriveConstants.DRIVE_KINEMATICS.to_chassis_velocities(
+            (
+                self.front_left.get_state(),
+                self.front_right.get_state(),
+                self.rear_left.get_state(),
+                self.rear_right.get_state(),
+            )
+        )
+
+    def drive_robot_relative(self, velocities: ChassisVelocities, _feedforwards) -> None:
+        """Drives at the given robot relative velocities, as PathPlanner's AutoBuilder asks."""
+        self.set_module_states(
+            DriveConstants.DRIVE_KINEMATICS.to_swerve_module_velocities(velocities)
+        )
+
     def set_x(self) -> None:
         """Sets the wheels into an X formation to prevent movement."""
         self.front_left.set_desired_state(

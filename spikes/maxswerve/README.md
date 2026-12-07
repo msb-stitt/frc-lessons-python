@@ -30,6 +30,15 @@ the tag unchanged, apart from these:
   outputs. Its dynamic tests reach SysId with few voltage samples, since PyKit writes a value
   only when it changes.
 
+- `robotcontainer.py` and the drive: with `FRCPY_PATH` naming a folder, teleop follows
+  PathPlanner's example paths `Pickup` and then `Score` once, through PathPlanner's `AutoBuilder`,
+  from `Pickup`'s start, and `DataLogManager` logs there, with PathPlanner's target and current
+  poses. The robot's `RobotConfig` is the server's REV robot's, its moment of inertia assumed.
+  The default command then follows the paths after autonomous too, so the example's
+  `test_autonomous_follows_trajectory_then_stops` fails with it set.
+- `deploy/pathplanner/paths/`: `Pickup.path` and `Score.path`, copied from PathPlanner's
+  `examples/java/src/main/deploy/pathplanner/paths/` at the `2027` branch's `7fbd798`, MIT.
+
 `pyproject.toml` and `uv.lock` pin RobotPy 2027.0.0a8 and `robotpy-rev` 2027.0.0a9 on
 Python 3.15.
 
@@ -52,6 +61,11 @@ SFR_SERVER=1 uv run robotpy sim --ws-client --nogui
 For the 2026 robot, give the server `--robot spires2026` and the robot
 `FRCPY_ROBOT=spires2026`. For the server's fast mode, add `--fast` to the server, and start the
 robot with `HALSIM_EXTENSIONS` naming `simableFrcRobots`' `build/lockstep/liblockstep.dylib`.
+
+PathPlanner's library is not a dependency of the project either. With `FRCPY_PATH`, run the
+robot with `uv run --with-editable ../../../pathplanner/pathplannerlib-python robotpy sim
+--ws-client --nogui`, from a checkout of `msb-stitt/pathplanner`'s `python-2027` beside this
+repository.
 
 PyKit is not a dependency of the project. With `FRCPY_PYKIT`, run the robot with
 `uv run --with-editable ../../../PyKit robotpy sim --ws-client --nogui`, from a checkout of
