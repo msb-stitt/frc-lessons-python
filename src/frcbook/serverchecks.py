@@ -516,4 +516,6 @@ CHECKS: dict[str, Check] = {
     "l130": Check("spires2026", "drive", l130, SWERVE),
     "l140": Check("spires2026", "drive", l140, SWERVE),
     "l150": Check("spires2026", "auto", l150, SWERVE),
+    # The robot starts facing left: forward on the stick is still away from the driver.
+    "l160": Check("spires2026", "drive", l130, SWERVE, server_args=("--at", "0,0,1.5708")),
 }

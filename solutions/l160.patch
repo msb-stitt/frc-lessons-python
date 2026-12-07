@@ -1,0 +1,21 @@
+diff --git a/subsystems/swerve/swerve.py b/subsystems/swerve/swerve.py
+index f27b4f1..1e457dc 100644
+--- a/subsystems/swerve/swerve.py
++++ b/subsystems/swerve/swerve.py
+@@ -74,8 +74,14 @@ class Swerve(commands2.Subsystem):
+         left: Callable[[], float],
+         turn: Callable[[], float],
+     ) -> commands2.Command:
+-        """Keeps driving at the velocities the three functions give, m/s and rad/s, each loop."""
+-        return self.run(lambda: self.drive(ChassisVelocities(forward(), left(), turn())))
++        """Keeps driving at the velocities the three functions give, m/s and rad/s, each loop.
++        Forward is away from the driver, whichever way the robot faces: the gyro's heading turns
++        the field's velocities into the robot's."""
++        return self.run(
++            lambda: self.drive(
++                ChassisVelocities(forward(), left(), turn()).to_robot_relative(self.heading())
++            )
++        )
+ 
+     def drive_volts(self, volts: float) -> None:
+         """Each module straight ahead, its driving motor at volts: SysId's drive."""
