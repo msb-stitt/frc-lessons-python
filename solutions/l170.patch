@@ -1,0 +1,236 @@
+diff --git a/robot.py b/robot.py
+index 28ac7ad..0e66dc7 100644
+--- a/robot.py
++++ b/robot.py
+@@ -10,6 +10,7 @@ from pykit.networktables.nt4Publisher import NT4Publisher
+ from pykit.wpilog.wpilogreader import WPILOGReader
+ from pykit.wpilog.wpilogwriter import WPILOGWriter
+ 
++from robots.spires2026 import MAX_SPEED_MPS, MAX_TURN_RADPS
+ from subsystems.drive.drive import Drive
+ from subsystems.drive.driveio import DriveIO
+ from subsystems.drive.driveioromi import DriveIORomi
+@@ -19,7 +20,6 @@ from subsystems.motor.motorio import MotorIO
+ from subsystems.motor.motorioserver import MotorIOServer
+ from subsystems.motor.motoriosim import MotorIOSim
+ from subsystems.motor.motoriospark import MotorIOSpark
+-from robots.spires2026 import MAX_SPEED_MPS, MAX_TURN_RADPS
+ from subsystems.swerve.gyroio import GyroIO
+ from subsystems.swerve.gyroioonboard import GyroIOOnboard
+ from subsystems.swerve.gyroioserver import GyroIOServer
+@@ -27,6 +27,7 @@ from subsystems.swerve.moduleio import ModuleIO
+ from subsystems.swerve.moduleioserver import ModuleIOServer
+ from subsystems.swerve.moduleiospark import ModuleIOSpark
+ from subsystems.swerve.swerve import Swerve
++from subsystems.vision.tags import ROMI, SWERVE
+ from subsystems.vision.vision import Vision
+ from subsystems.vision.visionio import VisionIO
+ from subsystems.vision.visioniophoton import VisionIOPhoton
+@@ -93,6 +94,12 @@ class Robot(LoggedRobot):
+             modules = [ModuleIOSpark(i) for i in corners]
+             gyro = GyroIOOnboard()
+         self.swerve = Swerve(modules, gyro)
++        if MODE == "real":
++            self.vision = Vision(VisionIOPhoton(SWERVE), self.swerve.add_vision)
++        elif MODE == "server":
++            self.vision = Vision(VisionIOServer(SWERVE), self.swerve.add_vision)
++        else:
++            self.vision = Vision(VisionIO(), self.swerve.add_vision)
+         # Forward and left on the sticks are negative, so the minus signs make them positive.
+         self.swerve.set_default_command(
+             self.swerve.drive_command(
+@@ -111,9 +118,9 @@ class Robot(LoggedRobot):
+             io = DriveIORomi()
+         self.drive = Drive(io)
+         if MODE == "real":
+-            self.vision = Vision(VisionIOPhoton(), self.drive.add_vision)
++            self.vision = Vision(VisionIOPhoton(ROMI), self.drive.add_vision)
+         elif MODE == "server":
+-            self.vision = Vision(VisionIOServer(), self.drive.add_vision)
++            self.vision = Vision(VisionIOServer(ROMI), self.drive.add_vision)
+         else:
+             self.vision = Vision(VisionIO(), self.drive.add_vision)
+         # Forward on a stick is negative, so the minus signs make forward and left positive.
+diff --git a/subsystems/swerve/swerve.py b/subsystems/swerve/swerve.py
+index 1e457dc..104223d 100644
+--- a/subsystems/swerve/swerve.py
++++ b/subsystems/swerve/swerve.py
+@@ -11,7 +11,7 @@ from wpimath import (
+     Pose2d,
+     Rotation2d,
+     SwerveDrive4Kinematics,
+-    SwerveDrive4Odometry,
++    SwerveDrive4PoseEstimator,
+     SwerveModulePosition,
+     Translation2d,
+ )
+@@ -29,7 +29,10 @@ class Swerve(commands2.Subsystem):
+         self.gyro = gyro
+         self.gyro_inputs = GyroIOInputs()
+         self.kinematics = SwerveDrive4Kinematics(*(Translation2d(c.x_m, c.y_m) for c in CORNERS))
+-        self.odometry = SwerveDrive4Odometry(self.kinematics, Rotation2d(), self.positions())
++        # Where the robot is, from its wheels and gyro, corrected by the tags it sees.
++        self.estimator = SwerveDrive4PoseEstimator(
++            self.kinematics, Rotation2d(), self.positions(), Pose2d()
++        )
+         # SysId's tests on the driving motors, each module held straight ahead. PyKit logs them:
+         # the test running as an output, and each module's volts and speed as its inputs.
+         config = commands2.sysid.SysIdRoutine.Config(
+@@ -53,12 +56,16 @@ class Swerve(commands2.Subsystem):
+         Logger.processInputs("Swerve/Gyro", self.gyro_inputs)
+         for m in self.modules:
+             m.periodic()
+-        self.odometry.update(self.heading(), self.positions())
+-        Logger.recordOutput("Swerve/Pose", self.odometry.get_pose())
++        self.estimator.update(self.heading(), self.positions())
++        Logger.recordOutput("Swerve/Pose", self.estimator.get_estimated_position())
+         Logger.recordOutput("Swerve/States", [m.velocity() for m in self.modules])
+ 
+     def pose(self) -> Pose2d:
+-        return self.odometry.get_pose()
++        return self.estimator.get_estimated_position()
++
++    def add_vision(self, pose: Pose2d, timestamp_s: float) -> None:
++        """A pose from the tags, as it was when the camera took its picture."""
++        self.estimator.add_vision_measurement(pose, timestamp_s)
+ 
+     def drive(self, velocities: ChassisVelocities) -> None:
+         """Drives the robot at velocities: forward, left and counterclockwise, robot-relative."""
+diff --git a/subsystems/vision/tags.py b/subsystems/vision/tags.py
+index f9f25e2..aac6317 100644
+--- a/subsystems/vision/tags.py
++++ b/subsystems/vision/tags.py
+@@ -1,16 +1,51 @@
+-"""Where the AprilTags are: three 36h11 tags on a wall 1.5 m ahead of the Romi's start, facing
+-it, their centres 0.1 m up and 0.5 m apart."""
++"""Where the AprilTags are, and the cameras that see them."""
+ 
+ import math
++from typing import NamedTuple
+ 
+ from robotpy_fields import Field, FieldTag
+ from wpimath import Pose3d, Rotation3d, Transform3d, Translation3d
+ 
+-TAGS = [
++
++class Camera(NamedTuple):
++    """A camera: its name in PhotonVision, the tags it looks for, where it is on the robot, and
++    its picture, px wide and high and degrees across the diagonal."""
++
++    name: str
++    layout: Field
++    robot_to_camera: Transform3d
++    width_px: int
++    height_px: int
++    fov_deg: float
++
++
++# Three 36h11 tags on a wall 1.5 m ahead of the Romi's start, facing it, their centres 0.1 m up
++# and 0.5 m apart; the camera 0.07 m ahead of the Romi's centre and 0.1 m up, looking ahead.
++ROMI_TAGS = [
+     FieldTag(1, Pose3d(1.5, 0.5, 0.1, Rotation3d(0.0, 0.0, math.pi))),
+     FieldTag(2, Pose3d(1.5, 0.0, 0.1, Rotation3d(0.0, 0.0, math.pi))),
+     FieldTag(3, Pose3d(1.5, -0.5, 0.1, Rotation3d(0.0, 0.0, math.pi))),
+ ]
+-LAYOUT = Field("romi-wall", "2027", "none", None, 3.0, 2.0, "frc", TAGS)
+-# The camera 0.07 m ahead of the Romi's centre and 0.1 m up, looking straight ahead.
+-ROBOT_TO_CAMERA = Transform3d(Translation3d(0.07, 0.0, 0.1), Rotation3d())
++ROMI = Camera(
++    "romi",
++    Field("romi-wall", "2027", "none", None, 3.0, 2.0, "frc", ROMI_TAGS),
++    Transform3d(Translation3d(0.07, 0.0, 0.1), Rotation3d()),
++    640,
++    480,
++    75.0,
++)
++
++# Six 36h11 tags on a wall 8 m ahead of the swerve robot's start, facing it, 0.5 m up and 1 m
++# apart, from 1 m right of the start to 4 m left, where it drives; the camera 0.3 m ahead of the robot's centre and 0.25 m up, looking ahead.
++SWERVE_TAGS = [
++    FieldTag(i + 1, Pose3d(8.0, y, 0.5, Rotation3d(0.0, 0.0, math.pi)))
++    for i, y in enumerate((-1.0, 0.0, 1.0, 2.0, 3.0, 4.0))
++]
++SWERVE = Camera(
++    "front",
++    Field("swerve-wall", "2027", "none", None, 16.0, 8.0, "frc", SWERVE_TAGS),
++    Transform3d(Translation3d(0.3, 0.0, 0.25), Rotation3d()),
++    960,
++    720,
++    90.0,
++)
+diff --git a/subsystems/vision/visioniophoton.py b/subsystems/vision/visioniophoton.py
+index 3bd8536..e6b8cfd 100644
+--- a/subsystems/vision/visioniophoton.py
++++ b/subsystems/vision/visioniophoton.py
+@@ -1,15 +1,15 @@
+-"""A camera on PhotonVision, and the Romi's pose from the tags it sees."""
++"""A camera on PhotonVision, and the robot's pose from the tags it sees."""
+ 
+ from photonlibpy import PhotonCamera, PhotonPoseEstimator
+ 
+-from subsystems.vision.tags import LAYOUT, ROBOT_TO_CAMERA
++from subsystems.vision.tags import Camera
+ from subsystems.vision.visionio import VisionIO, VisionIOInputs
+ 
+ 
+ class VisionIOPhoton(VisionIO):
+-    def __init__(self) -> None:
+-        self.camera = PhotonCamera("romi")
+-        self.estimator = PhotonPoseEstimator(LAYOUT, ROBOT_TO_CAMERA)
++    def __init__(self, camera: Camera) -> None:
++        self.camera = PhotonCamera(camera.name)
++        self.estimator = PhotonPoseEstimator(camera.layout, camera.robot_to_camera)
+ 
+     def update_inputs(self, inputs: VisionIOInputs) -> None:
+         inputs.connected = self.camera.isConnected()
+diff --git a/subsystems/vision/visionioserver.py b/subsystems/vision/visionioserver.py
+index dd639b1..78df1ae 100644
+--- a/subsystems/vision/visionioserver.py
++++ b/subsystems/vision/visionioserver.py
+@@ -1,34 +1,35 @@
+-"""A simulated PhotonVision camera, told where mujocobiobuzz's server has the Romi."""
++"""A simulated PhotonVision camera, told where mujocobiobuzz's server has the robot."""
+ 
+ import hal
+ from photonlibpy.simulation import PhotonCameraSim, SimCameraProperties, VisionSystemSim
+ from wpimath import Pose2d, Rotation2d
+ 
+-from subsystems.vision.tags import LAYOUT, ROBOT_TO_CAMERA
++from subsystems.vision.tags import Camera
+ from subsystems.vision.visionio import VisionIOInputs
+ from subsystems.vision.visioniophoton import VisionIOPhoton
+ 
+ 
+ class VisionIOServer(VisionIOPhoton):
+-    def __init__(self) -> None:
+-        super().__init__()
+-        # The server fills these with where the Romi is on its floor.
++    def __init__(self, camera: Camera) -> None:
++        super().__init__(camera)
++        # The server fills these with where the robot is on its floor.
+         self.place = hal.SimDevice("FieldPose")
+         into_robot = hal.SimDevice.Direction.INPUT
+         self.x = self.place.create_double("x", into_robot, 0.0)
+         self.y = self.place.create_double("y", into_robot, 0.0)
+         self.yaw = self.place.create_double("yaw", into_robot, 0.0)
+-        # A camera like the Romi's: 640 by 480, 75 degrees across the diagonal, 30 frames a second.
++        # A camera like the robot's, 30 frames a second, its error PhotonVision's example's.
+         props = SimCameraProperties()
+-        props.setCalibrationFromFOV(640, 480, fovDiag=Rotation2d.from_degrees(75.0))
++        fov = Rotation2d.from_degrees(camera.fov_deg)
++        props.setCalibrationFromFOV(camera.width_px, camera.height_px, fovDiag=fov)
+         props.setCalibError(0.25, 0.08)
+         props.setFPS(30.0)
+-        self.sim = VisionSystemSim("romi")
+-        self.sim.addAprilTags(LAYOUT)
+-        camera_sim = PhotonCameraSim(self.camera, props, LAYOUT)
++        self.sim = VisionSystemSim(camera.name)
++        self.sim.addAprilTags(camera.layout)
++        camera_sim = PhotonCameraSim(self.camera, props, camera.layout)
+         camera_sim.enableRawStream(False)
+         camera_sim.enableProcessedStream(False)
+-        self.sim.addCamera(camera_sim, ROBOT_TO_CAMERA)
++        self.sim.addCamera(camera_sim, camera.robot_to_camera)
+ 
+     def update_inputs(self, inputs: VisionIOInputs) -> None:
+         self.sim.update(Pose2d(self.x.get(), self.y.get(), Rotation2d(self.yaw.get())))

@@ -273,27 +273,31 @@ def l090(run: Run) -> Problems:
     return problems
 
 
-def l100(run: Run) -> Problems:
-    # The Romi starts 0.36 m from where its code thinks, and the tags it sees while it stands
-    # still for its first 2 s pull the estimate to it; the wheels alone would stay 0.36 m off.
-    problems = l060(run)
+def late_problems(run: Run, name: str, robot: str, within_m: float) -> Problems:
+    """A robot started 0.36 m from where its code thinks: the tags it sees while it stands still
+    for its first 2 s pull the estimate to it, which then stays within `within_m` from 4 s to
+    13 s; the wheels alone would stay 0.36 m off."""
     to_script = script_time(run)
-    logged = poses(run.log, "/RealOutputs/Drive/Pose")
+    logged = poses(run.log, f"/RealOutputs/{name}")
     if to_script is None or not logged:
-        return problems + ["Drive/Pose was not logged, or the robot was never enabled"]
+        return [f"{name} was not logged, or the robot was never enabled"]
     r = run.record
     late = []
     for t, (x, y, _) in logged:
         st = to_script(t)
         if 4.0 <= st <= 13.0:
             i = min(int(np.searchsorted(r.t, st)), len(r.t) - 1)
-            late.append(float(np.hypot(x - r.fields["romi_x"][i], y - r.fields["romi_y"][i])))
-    if not late or max(late) > 0.05:
-        problems.append(
-            f"from 4 s on, Drive/Pose was {max(late, default=0):.3f} m from the Romi at most, "
-            "not within 0.05 m"
-        )
-    return problems
+            late.append(float(np.hypot(x - r.fields[f"{robot}x"][i], y - r.fields[f"{robot}y"][i])))
+    if not late or max(late) > within_m:
+        return [
+            f"from 4 s on, {name} was {max(late, default=0):.3f} m from the robot at most, "
+            f"not within {within_m} m"
+        ]
+    return []
+
+
+def l100(run: Run) -> Problems:
+    return l060(run) + late_problems(run, "Drive/Pose", "romi_", 0.05)
 
 
 RPM = 2 * np.pi / 60  # rad/s
@@ -494,6 +498,11 @@ def l150(run: Run) -> Problems:
     return problems
 
 
+def l170(run: Run) -> Problems:
+    # The swerve robot's estimate stays further off than the Romi's as it stops from 2 m/s.
+    return swerve_moves(run.record) + late_problems(run, "Swerve/Pose", "spires2026_", 0.15)
+
+
 SERVER = {"FRCPY_MODE": "server"}
 MOTOR = {"FRCPY_MODE": "server", "FRCPY_ROBOT": "motor"}
 SWERVE = {"FRCPY_MODE": "server", "FRCPY_ROBOT": "spires2026"}
@@ -518,4 +527,5 @@ CHECKS: dict[str, Check] = {
     "l150": Check("spires2026", "auto", l150, SWERVE),
     # The robot starts facing left: forward on the stick is still away from the driver.
     "l160": Check("spires2026", "drive", l130, SWERVE, server_args=("--at", "0,0,1.5708")),
+    "l170": Check("spires2026", "drive", l170, SWERVE, server_args=("--at", "0.3,-0.2,0")),
 }
