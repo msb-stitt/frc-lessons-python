@@ -10,7 +10,9 @@ from constants import ModuleConstants
 
 
 class MAXSwerveModule:
-    driving_config = rev.SparkMaxConfig()
+    driving_config = (
+        rev.SparkFlexConfig() if ModuleConstants.DRIVING_VORTEX else rev.SparkMaxConfig()
+    )
     turning_config = rev.SparkMaxConfig()
 
     # Use module constants to calculate the feed forward gain.

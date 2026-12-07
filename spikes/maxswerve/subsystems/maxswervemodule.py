@@ -21,7 +21,10 @@ class MAXSwerveModule:
         MAXSwerve Module built with NEOs, SPARKS MAX, and a Through Bore
         Encoder.
         """
-        self.driving_spark = rev.SparkMax(
+        driving_spark_type = (
+            rev.SparkFlex if ModuleConstants.DRIVING_VORTEX else rev.SparkMax
+        )
+        self.driving_spark = driving_spark_type(
             wpilib.CANPort.CAN_S0, driving_can_id, rev.SparkLowLevel.MotorType.BRUSHLESS
         )
         self.turning_spark = rev.SparkMax(
@@ -154,9 +157,15 @@ class MAXSwerveModule:
         if not hasattr(self, "driving_sim"):
             # SparkMaxSim keeps a pointer to its DCMotor and does not keep it alive: from a
             # temporary, its motor current reads nan and its current limit cuts the output.
-            self.driving_motor = DCMotor.neo(1)
-            self.turning_motor = DCMotor.neo550(1)
-            self.driving_sim = rev.SparkMaxSim(self.driving_spark, self.driving_motor)
+            if ModuleConstants.DRIVING_VORTEX:
+                # The 2026 robot: a Vortex driving, and a NEO turning, as Spires simulates it
+                self.driving_motor = DCMotor.neo_vortex(1)
+                self.turning_motor = DCMotor.neo(1)
+                self.driving_sim = rev.SparkFlexSim(self.driving_spark, self.driving_motor)
+            else:
+                self.driving_motor = DCMotor.neo(1)
+                self.turning_motor = DCMotor.neo550(1)
+                self.driving_sim = rev.SparkMaxSim(self.driving_spark, self.driving_motor)
             self.turning_sim = rev.SparkMaxSim(self.turning_spark, self.turning_motor)
         s = dt / 60.0
         self.driving_sim.set_position(driving_rotations - driving_rpm * s)

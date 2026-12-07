@@ -14,6 +14,13 @@ the tag unchanged, apart from these:
   a pointer to its motor model and does not keep it alive, and from a temporary its motor
   current reads `nan` and its current limit cuts the output.
 
+- `constants.py`, `configs.py` and `subsystems/maxswervemodule.py`: with `FRCPY_ROBOT` set to
+  `spires2026`, team 9106's 2026 robot's sizes and gearing, as `frcserver --robot spires2026`
+  takes them: a NEO Vortex on a SPARK Flex driving each module through a 12 T pinion, a NEO
+  turning it, a wheel base of 22.5 in by 24.5 in, and Spires' top speed. The example's
+  `test_drive_feedforward_is_nominal_voltage_over_free_speed` names the NEO's free speed, so it
+  fails for this robot.
+
 `pyproject.toml` and `uv.lock` pin RobotPy 2027.0.0a8 and `robotpy-rev` 2027.0.0a9 on
 Python 3.15.
 
@@ -33,5 +40,6 @@ uv run python -m mujocobiobuzz.frcserver --robot rev-20ms --record OUT/server.np
 SFR_SERVER=1 uv run robotpy sim --ws-client --nogui
 ```
 
-For the server's fast mode, add `--fast` to the server, and start the robot with
-`HALSIM_EXTENSIONS` naming `simableFrcRobots`' `build/lockstep/liblockstep.dylib`.
+For the 2026 robot, give the server `--robot spires2026` and the robot
+`FRCPY_ROBOT=spires2026`. For the server's fast mode, add `--fast` to the server, and start the
+robot with `HALSIM_EXTENSIONS` naming `simableFrcRobots`' `build/lockstep/liblockstep.dylib`.

@@ -11,6 +11,7 @@ purpose. Do not put anything functional in this module.
 """
 
 import math
+import os
 
 from wpimath import (
     SwerveDrive4Kinematics,
@@ -20,20 +21,36 @@ from wpimath import (
 )
 
 
+# FRCPY_ROBOT=spires2026 takes team 9106's 2026 robot's sizes and gearing, as mujocobiobuzz's
+# frcserver --robot spires2026 does: RobotTypes.Spires2026 in spiresRobot2026's
+# drivetrain/drivetrainDependentConstants.py at 89e97cd, a NEO Vortex on a SPARK Flex driving
+# each MAXSwerve module through a 12 T pinion, and a NEO turning it.
+SPIRES_2026 = os.environ.get("FRCPY_ROBOT") == "spires2026"
+
+
 class NeoMotorConstants:
     FREE_SPEED_RPM = 5676
+
+
+class VortexMotorConstants:
+    FREE_SPEED_RPM = 6784
 
 
 class DriveConstants:
     # Driving Parameters - Note that these are not the maximum capable speeds of
     # the robot, rather the allowed maximum speeds
-    MAX_SPEED_METERS_PER_SECOND = 4.8
+    MAX_SPEED_METERS_PER_SECOND = (
+        # Spires' SWERVE_WHEEL_MAX_SPEED_RADPS, 4/4.5 of the Vortex's free speed, at the wheel
+        (4.0 / 4.5) * VortexMotorConstants.FREE_SPEED_RPM / 60 * 0.0762 * math.pi / 5.5
+        if SPIRES_2026
+        else 4.8
+    )
     MAX_ANGULAR_SPEED = 2 * math.pi  # radians per second
 
     # Chassis configuration
-    TRACK_WIDTH = units.inches_to_meters(26.5)
+    TRACK_WIDTH = units.inches_to_meters(24.5 if SPIRES_2026 else 26.5)
     # Distance between centers of right and left wheels on robot
-    WHEEL_BASE = units.inches_to_meters(26.5)
+    WHEEL_BASE = units.inches_to_meters(22.5 if SPIRES_2026 else 26.5)
     # Distance between front and back wheels on robot
     DRIVE_KINEMATICS = SwerveDrive4Kinematics(
         Translation2d(WHEEL_BASE / 2, TRACK_WIDTH / 2),
@@ -66,10 +83,13 @@ class ModuleConstants:
     # The MAXSwerve module can be configured with one of three pinion gears: 12T,
     # 13T, or 14T. This changes the drive speed of the module (a pinion gear with
     # more teeth will result in a robot that drives faster).
-    DRIVING_MOTOR_PINION_TEETH = 14
+    DRIVING_MOTOR_PINION_TEETH = 12 if SPIRES_2026 else 14
+    DRIVING_VORTEX = SPIRES_2026
 
     # Calculations required for driving motor conversion factors and feed forward
-    DRIVING_MOTOR_FREE_SPEED_RPS = NeoMotorConstants.FREE_SPEED_RPM / 60
+    DRIVING_MOTOR_FREE_SPEED_RPS = (
+        VortexMotorConstants.FREE_SPEED_RPM if SPIRES_2026 else NeoMotorConstants.FREE_SPEED_RPM
+    ) / 60
     WHEEL_DIAMETER_METERS = 0.0762
     WHEEL_CIRCUMFERENCE_METERS = WHEEL_DIAMETER_METERS * math.pi
     # 45 teeth on the wheel's bevel gear, 22 teeth on the first-stage spur gear, 15
