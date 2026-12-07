@@ -561,4 +561,6 @@ CHECKS: dict[str, Check] = {
     "l170": Check("spires2026", "drive", l170, SWERVE, server_args=("--at", "0.3,-0.2,0")),
     # The robot starts where PathPlanner's Pickup path does.
     "l180": Check("spires2026", "auto", l180, SWERVE, server_args=("--at", "1.4267,1.8798,0")),
+    # L190 sends the code to a Systemcore; on the server, it runs L180's auto as before.
+    "l190": Check("spires2026", "auto", l180, SWERVE, server_args=("--at", "1.4267,1.8798,0")),
 }

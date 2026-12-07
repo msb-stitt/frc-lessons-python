@@ -1,0 +1,16 @@
+diff --git a/robot.py b/robot.py
+index 140b035..bb99c53 100644
+--- a/robot.py
++++ b/robot.py
+@@ -39,8 +39,9 @@ from subsystems.vision.visionioserver import VisionIOServer
+ # "replay" runs the code again on the log FRCPY_REPLAY names.
+ MODE = os.environ.get("FRCPY_MODE", "real")
+ # Which robot this is: "romi"; "motor", the example motor on its bench; or "spires2026", the
+-# 2026 robot's swerve drive.
+-ROBOT = os.environ.get("FRCPY_ROBOT", "romi")
++# 2026 robot's swerve drive. Code on a Systemcore is the swerve robot's: the Romi's runs on the
++# computer.
++ROBOT = os.environ.get("FRCPY_ROBOT", "spires2026" if wpilib.RobotBase.is_real() else "romi")
+ # The example motor's top speed asked for from a stick, rpm.
+ MOTOR_TOP_RPM = 3000.0
+ 
