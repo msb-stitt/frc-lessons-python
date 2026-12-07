@@ -1,5 +1,5 @@
 diff --git a/robot.py b/robot.py
-index cded316..938d71a 100644
+index cded316..c3212d1 100644
 --- a/robot.py
 +++ b/robot.py
 @@ -3,6 +3,7 @@
@@ -27,7 +27,7 @@ index cded316..938d71a 100644
  
  
  class Robot(LoggedRobot):
-@@ -40,6 +46,31 @@ class Robot(LoggedRobot):
+@@ -40,6 +46,29 @@ class Robot(LoggedRobot):
              Logger.addDataReciever(NT4Publisher())
          Logger.start()
          self.pad = wpilib.XboxController(0)
@@ -38,9 +38,7 @@ index cded316..938d71a 100644
 +        self.auto: commands2.Command | None = None
 +
 +    def make_motor(self) -> None:
-+        self.motor = rev.SparkMax(
-+            wpilib.CANPort.CAN_S0, 23, rev.SparkLowLevel.MotorType.BRUSHLESS
-+        )
++        self.motor = rev.SparkMax(wpilib.CANPort.CAN_S0, 23, rev.SparkLowLevel.MotorType.BRUSHLESS)
 +        config = rev.SparkMaxConfig()
 +        config.set_idle_mode(rev.SparkBaseConfig.IdleMode.COAST)
 +        config.smart_current_limit(20)
@@ -59,7 +57,7 @@ index cded316..938d71a 100644
          if MODE == "replay":
              io = DriveIO()
          elif MODE == "sim":
-@@ -59,7 +90,6 @@ class Robot(LoggedRobot):
+@@ -59,7 +88,6 @@ class Robot(LoggedRobot):
                  lambda: -self.pad.get_left_y(), lambda: -self.pad.get_right_x()
              )
          )
@@ -67,7 +65,7 @@ index cded316..938d71a 100644
  
      def robot_periodic(self) -> None:
          Logger.recordOutput("Sticks/LeftX", self.pad.get_left_x())
-@@ -67,10 +97,24 @@ class Robot(LoggedRobot):
+@@ -67,10 +95,24 @@ class Robot(LoggedRobot):
          Logger.recordOutput("Sticks/RightX", self.pad.get_right_x())
          Logger.recordOutput("Sticks/RightY", self.pad.get_right_y())
          commands2.CommandScheduler.get_instance().run()

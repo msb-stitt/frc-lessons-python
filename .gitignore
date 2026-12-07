@@ -3,3 +3,4 @@ __pycache__/
 book/build/
 .ninja_log
 pyLogs/
+book/source/answers/

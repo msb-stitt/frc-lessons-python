@@ -21,7 +21,7 @@ rule test
   description = pytest (fast)
 
 rule sphinx
-  command = uv run sphinx-build -q -W -b html book/source book/build/html
+  command = uv run python -m frcbook.answers && uv run sphinx-build -q -W -b html book/source book/build/html
   description = the book builds, with every warning an error
 
 rule wrap

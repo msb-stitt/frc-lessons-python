@@ -215,10 +215,10 @@ index 0000000..b786baf
 +        self.right_motor.set_throttle(right)
 diff --git a/subsystems/drive/driveiosim.py b/subsystems/drive/driveiosim.py
 new file mode 100644
-index 0000000..f56525e
+index 0000000..c6fe4c2
 --- /dev/null
 +++ b/subsystems/drive/driveiosim.py
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,36 @@
 +"""A Romi in WPILib's own simulation, which needs nothing but this project."""
 +
 +from wpilib.simulation import DifferentialDrivetrainSim
@@ -250,9 +250,7 @@ index 0000000..f56525e
 +        inputs.right_velocity_mps = self.sim.get_right_velocity()
 +        # The state's heading counts on past a turn, as the Romi's gyro does.
 +        inputs.heading_rad = self.sim.get_state()[int(DifferentialDrivetrainSim.State.HEADING)]
-+        inputs.yaw_rate_radps = (
-+            inputs.right_velocity_mps - inputs.left_velocity_mps
-+        ) / TRACK_M
++        inputs.yaw_rate_radps = (inputs.right_velocity_mps - inputs.left_velocity_mps) / TRACK_M
 +
 +    def set_throttles(self, left: float, right: float) -> None:
 +        self.left_volts = left * BATTERY_VOLTS

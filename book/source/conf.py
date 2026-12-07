@@ -13,4 +13,5 @@ myst_enable_extensions = ["attrs_block", "colon_fence", "deflist"]
 
 html_theme = "furo"
 html_title = project
-exclude_patterns = ["_build"]
+# answers/ is each lesson's code, which frcbook.answers writes and the pages include.
+exclude_patterns = ["_build", "answers"]
