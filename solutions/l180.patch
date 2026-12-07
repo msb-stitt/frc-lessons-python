@@ -1,0 +1,365 @@
+diff --git a/autos.py b/autos.py
+new file mode 100644
+index 0000000..ba5be1e
+--- /dev/null
++++ b/autos.py
+@@ -0,0 +1,36 @@
++"""The autonomous routines: PathPlanner's, from the files in deploy/pathplanner, and SysId's."""
++
++import commands2
++import tunables
++from pathplannerlib.auto import AutoBuilder, NamedCommands
++from pathplannerlib.config import PIDConstants, RobotConfig
++from pathplannerlib.controller import PPHolonomicDriveController
++from pathplannerlib.logging import PathPlannerLogging
++from pykit.logger import Logger
++
++from subsystems.swerve.swerve import Swerve
++
++
++def make_chooser(swerve: Swerve) -> tunables.Selectable:
++    """Teaches PathPlanner to drive the swerve robot, and gives a chooser of its autos, published
++    to the dashboard as Auto."""
++    AutoBuilder.configure(
++        swerve.pose,
++        swerve.reset_pose,
++        swerve.robot_velocities,
++        lambda velocities, _feedforwards: swerve.drive(velocities),
++        # How hard to push back toward the path: 5 m/s for each m off, 5 rad/s for each rad.
++        PPHolonomicDriveController(PIDConstants(5.0, 0.0, 0.0), PIDConstants(5.0, 0.0, 0.0)),
++        RobotConfig.fromGUISettings(),
++        lambda: False,  # the paths are drawn for the blue alliance and are not mirrored
++        swerve,
++    )
++    # Where PathPlanner wants the robot, logged beside where the robot thinks it is.
++    PathPlannerLogging.setLogTargetPoseCallback(
++        lambda pose: Logger.recordOutput("Auto/Target", pose)
++    )
++    NamedCommands.registerCommand("print hello", commands2.cmd.print_("hello"))
++    chooser = AutoBuilder.buildAutoChooser("Example Auto")
++    chooser.add("SysId", swerve.sysid_command())
++    tunables.publish("Auto", chooser)
++    return chooser
+diff --git a/deploy/pathplanner/autos/Example Auto.auto b/deploy/pathplanner/autos/Example Auto.auto
+new file mode 100644
+index 0000000..f60ba79
+--- /dev/null
++++ b/deploy/pathplanner/autos/Example Auto.auto	
+@@ -0,0 +1,43 @@
++{
++  "version": "2025.0",
++  "command": {
++    "type": "sequential",
++    "data": {
++      "commands": [
++        {
++          "type": "path",
++          "data": {
++            "pathName": "Pickup"
++          }
++        },
++        {
++          "type": "wait",
++          "data": {
++            "waitTime": 1.0
++          }
++        },
++        {
++          "type": "named",
++          "data": {
++            "name": "print hello"
++          }
++        },
++        {
++          "type": "wait",
++          "data": {
++            "waitTime": 1.0
++          }
++        },
++        {
++          "type": "path",
++          "data": {
++            "pathName": "Score"
++          }
++        }
++      ]
++    }
++  },
++  "resetOdom": true,
++  "folder": null,
++  "choreoAuto": false
++}
+\ No newline at end of file
+diff --git a/deploy/pathplanner/paths/Pickup.path b/deploy/pathplanner/paths/Pickup.path
+new file mode 100644
+index 0000000..043d65f
+--- /dev/null
++++ b/deploy/pathplanner/paths/Pickup.path
+@@ -0,0 +1,73 @@
++{
++  "version": "2025.0",
++  "waypoints": [
++    {
++      "anchor": {
++        "x": 1.4267285779652068,
++        "y": 1.8797673373522068
++      },
++      "prevControl": null,
++      "nextControl": {
++        "x": 3.820494796624656,
++        "y": 1.2776543621065766
++      },
++      "isLocked": false,
++      "linkedName": null
++    },
++    {
++      "anchor": {
++        "x": 7.726886294559709,
++        "y": 0.8077125277685265
++      },
++      "prevControl": {
++        "x": 5.891321406971974,
++        "y": 0.8077125277685268
++      },
++      "nextControl": null,
++      "isLocked": false,
++      "linkedName": "game piece 1"
++    }
++  ],
++  "rotationTargets": [],
++  "constraintZones": [],
++  "pointTowardsZones": [],
++  "eventMarkers": [
++    {
++      "name": "Example Marker",
++      "waypointRelativePos": 0.5,
++      "endWaypointRelativePos": null,
++      "command": {
++        "type": "sequential",
++        "data": {
++          "commands": [
++            {
++              "type": "named",
++              "data": {
++                "name": "marker1"
++              }
++            }
++          ]
++        }
++      }
++    }
++  ],
++  "globalConstraints": {
++    "maxVelocity": 3.0,
++    "maxAcceleration": 3.0,
++    "maxAngularVelocity": 540.0,
++    "maxAngularAcceleration": 720.0,
++    "nominalVoltage": 12.0,
++    "unlimited": false
++  },
++  "goalEndState": {
++    "velocity": 0,
++    "rotation": 0.0
++  },
++  "reversed": false,
++  "folder": null,
++  "idealStartingState": {
++    "velocity": 0,
++    "rotation": 0.0
++  },
++  "useDefaultConstraints": false
++}
+\ No newline at end of file
+diff --git a/deploy/pathplanner/paths/Score.path b/deploy/pathplanner/paths/Score.path
+new file mode 100644
+index 0000000..5d356bc
+--- /dev/null
++++ b/deploy/pathplanner/paths/Score.path
+@@ -0,0 +1,100 @@
++{
++  "version": "2025.0",
++  "waypoints": [
++    {
++      "anchor": {
++        "x": 7.726886294559709,
++        "y": 0.8077125277685265
++      },
++      "prevControl": null,
++      "nextControl": {
++        "x": 7.168830366283274,
++        "y": 1.8503959727060781
++      },
++      "isLocked": false,
++      "linkedName": "game piece 1"
++    },
++    {
++      "anchor": {
++        "x": 6.052718509730401,
++        "y": 4.156048097427144
++      },
++      "prevControl": {
++        "x": 6.971451995967114,
++        "y": 4.145839947580069
++      },
++      "nextControl": {
++        "x": 4.731007100654631,
++        "y": 4.170733779750208
++      },
++      "isLocked": false,
++      "linkedName": null
++    },
++    {
++      "anchor": {
++        "x": 2.0728986001800274,
++        "y": 2.834336688351374
++      },
++      "prevControl": {
++        "x": 2.8659254456254897,
++        "y": 1.8797673373522068
++      },
++      "nextControl": null,
++      "isLocked": false,
++      "linkedName": null
++    }
++  ],
++  "rotationTargets": [],
++  "constraintZones": [],
++  "pointTowardsZones": [
++    {
++      "fieldPosition": {
++        "x": 0.4,
++        "y": 5.5
++      },
++      "rotationOffset": 0.0,
++      "minWaypointRelativePos": 1.0,
++      "maxWaypointRelativePos": 1.95,
++      "name": "Point At Speaker"
++    }
++  ],
++  "eventMarkers": [
++    {
++      "name": "Example Marker",
++      "waypointRelativePos": 0.8,
++      "endWaypointRelativePos": null,
++      "command": {
++        "type": "sequential",
++        "data": {
++          "commands": [
++            {
++              "type": "named",
++              "data": {
++                "name": "marker2"
++              }
++            }
++          ]
++        }
++      }
++    }
++  ],
++  "globalConstraints": {
++    "maxVelocity": 3.0,
++    "maxAcceleration": 3.0,
++    "maxAngularVelocity": 540.0,
++    "maxAngularAcceleration": 720.0,
++    "nominalVoltage": 12.0,
++    "unlimited": false
++  },
++  "goalEndState": {
++    "velocity": 0,
++    "rotation": 122.06194368281355
++  },
++  "reversed": false,
++  "folder": null,
++  "idealStartingState": {
++    "velocity": 0,
++    "rotation": 0.0
++  },
++  "useDefaultConstraints": false
++}
+\ No newline at end of file
+diff --git a/deploy/pathplanner/settings.json b/deploy/pathplanner/settings.json
+new file mode 100644
+index 0000000..c0322a0
+--- /dev/null
++++ b/deploy/pathplanner/settings.json
+@@ -0,0 +1,32 @@
++{
++  "robotWidth": 0.84,
++  "robotLength": 0.89,
++  "holonomicMode": true,
++  "pathFolders": [],
++  "autoFolders": [],
++  "defaultMaxVel": 3.0,
++  "defaultMaxAccel": 3.0,
++  "defaultMaxAngVel": 540.0,
++  "defaultMaxAngAccel": 720.0,
++  "defaultNominalVoltage": 12.0,
++  "robotMass": 45.359,
++  "robotMOI": 5.661,
++  "robotTrackwidth": 0.622,
++  "driveWheelRadius": 0.0381,
++  "driveGearing": 5.5,
++  "maxDriveSpeed": 4.37,
++  "driveMotorType": "vortex",
++  "driveCurrentLimit": 50.0,
++  "wheelCOF": 1.2,
++  "flModuleX": 0.2858,
++  "flModuleY": 0.3111,
++  "frModuleX": 0.2858,
++  "frModuleY": -0.3111,
++  "blModuleX": -0.2858,
++  "blModuleY": 0.3111,
++  "brModuleX": -0.2858,
++  "brModuleY": -0.3111,
++  "bumperOffsetX": 0.0,
++  "bumperOffsetY": 0.0,
++  "robotFeatures": []
++}
+diff --git a/robot.py b/robot.py
+index 0e66dc7..140b035 100644
+--- a/robot.py
++++ b/robot.py
+@@ -10,6 +10,7 @@ from pykit.networktables.nt4Publisher import NT4Publisher
+ from pykit.wpilog.wpilogreader import WPILOGReader
+ from pykit.wpilog.wpilogwriter import WPILOGWriter
+ 
++from autos import make_chooser
+ from robots.spires2026 import MAX_SPEED_MPS, MAX_TURN_RADPS
+ from subsystems.drive.drive import Drive
+ from subsystems.drive.driveio import DriveIO
+@@ -94,6 +95,7 @@ class Robot(LoggedRobot):
+             modules = [ModuleIOSpark(i) for i in corners]
+             gyro = GyroIOOnboard()
+         self.swerve = Swerve(modules, gyro)
++        self.autos = make_chooser(self.swerve)
+         if MODE == "real":
+             self.vision = Vision(VisionIOPhoton(SWERVE), self.swerve.add_vision)
+         elif MODE == "server":
+@@ -143,7 +145,7 @@ class Robot(LoggedRobot):
+         elif ROBOT == "motor":
+             self.auto = self.motor.sysid_command()
+         else:
+-            self.auto = self.swerve.sysid_command()
++            self.auto = self.autos.get_selected()
+         if self.auto is not None:
+             commands2.CommandScheduler.get_instance().schedule(self.auto)
+ 
+diff --git a/subsystems/swerve/swerve.py b/subsystems/swerve/swerve.py
+index 104223d..15875bb 100644
+--- a/subsystems/swerve/swerve.py
++++ b/subsystems/swerve/swerve.py
+@@ -63,6 +63,14 @@ class Swerve(commands2.Subsystem):
+     def pose(self) -> Pose2d:
+         return self.estimator.get_estimated_position()
+ 
++    def reset_pose(self, pose: Pose2d) -> None:
++        """Tells the robot where it is, as an auto does at its start."""
++        self.estimator.reset_pose(pose)
++
++    def robot_velocities(self) -> ChassisVelocities:
++        """How fast the robot is going, forward, left and counterclockwise, from its modules."""
++        return self.kinematics.to_chassis_velocities(tuple(m.velocity() for m in self.modules))
++
+     def add_vision(self, pose: Pose2d, timestamp_s: float) -> None:
+         """A pose from the tags, as it was when the camera took its picture."""
+         self.estimator.add_vision_measurement(pose, timestamp_s)

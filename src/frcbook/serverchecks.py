@@ -503,6 +503,37 @@ def l170(run: Run) -> Problems:
     return swerve_moves(run.record) + late_problems(run, "Swerve/Pose", "spires2026_", 0.15)
 
 
+# Where PathPlanner's example Score path ends, m, from its file.
+SCORE_END = (2.0729, 2.8343)
+
+
+def follow_offsets_m(run: Run) -> list[float]:
+    """How far the robot's estimate was from PathPlanner's target, each cycle it had one."""
+    estimate = dict(poses(run.log, "/RealOutputs/Swerve/Pose"))
+    return [
+        float(np.hypot(x - estimate[t][0], y - estimate[t][1]))
+        for t, (x, y, _) in poses(run.log, "/RealOutputs/Auto/Target")
+        if t in estimate
+    ]
+
+
+def l180(run: Run) -> Problems:
+    # The example auto, chosen by default: Pickup, then Score, from Pickup's start. The robot
+    # follows its own estimate, and the estimate drifts through Score's turn with no tag in view.
+    problems = []
+    follow = follow_offsets_m(run)
+    if len(follow) < 200 or max(follow) > 0.25:
+        problems.append(
+            f"{len(follow)} targets, the estimate {max(follow, default=0):.3f} m from them at "
+            "most, not within 0.25 m"
+        )
+    end = run.record.at("spires2026_x", 16.5), run.record.at("spires2026_y", 16.5)
+    off = float(np.hypot(end[0] - SCORE_END[0], end[1] - SCORE_END[1]))
+    if off > 0.35:
+        problems.append(f"the robot ended {off:.3f} m from Score's end, not within 0.35 m")
+    return problems
+
+
 SERVER = {"FRCPY_MODE": "server"}
 MOTOR = {"FRCPY_MODE": "server", "FRCPY_ROBOT": "motor"}
 SWERVE = {"FRCPY_MODE": "server", "FRCPY_ROBOT": "spires2026"}
@@ -528,4 +559,6 @@ CHECKS: dict[str, Check] = {
     # The robot starts facing left: forward on the stick is still away from the driver.
     "l160": Check("spires2026", "drive", l130, SWERVE, server_args=("--at", "0,0,1.5708")),
     "l170": Check("spires2026", "drive", l170, SWERVE, server_args=("--at", "0.3,-0.2,0")),
+    # The robot starts where PathPlanner's Pickup path does.
+    "l180": Check("spires2026", "auto", l180, SWERVE, server_args=("--at", "1.4267,1.8798,0")),
 }
