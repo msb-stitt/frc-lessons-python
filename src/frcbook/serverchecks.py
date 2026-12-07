@@ -433,6 +433,22 @@ def l130(run: Run) -> Problems:
     return problems
 
 
+SWERVE_MODULES = ("fl", "fr", "bl", "br")
+
+
+def l140(run: Run) -> Problems:
+    # The SPARKs' own loops turn each module to the left within 1 s of the stick asking at 6 s;
+    # L130's loops on the robot left them 11° to 14° short. The current limits are not checked:
+    # the simulated SPARK lets a step's first cycle through, 140 A to 225 A on the driving motor,
+    # and then holds the current about the limit rather than under it.
+    problems = l130(run)
+    for name in SWERVE_MODULES:
+        off = angle_off(run.record.at(f"spires2026_{name}_azimuth", 7.0), np.pi / 2)
+        if off > np.radians(3):
+            problems.append(f"module {name} was {np.degrees(off):.1f}° from left at 7.0 s")
+    return problems
+
+
 SERVER = {"FRCPY_MODE": "server"}
 MOTOR = {"FRCPY_MODE": "server", "FRCPY_ROBOT": "motor"}
 SWERVE = {"FRCPY_MODE": "server", "FRCPY_ROBOT": "spires2026"}
@@ -453,4 +469,5 @@ CHECKS: dict[str, Check] = {
     "l117": Check("motor", "auto", l117, MOTOR),
     "l120": Check("spires2026", "drive", l120, SWERVE),
     "l130": Check("spires2026", "drive", l130, SWERVE),
+    "l140": Check("spires2026", "drive", l140, SWERVE),
 }

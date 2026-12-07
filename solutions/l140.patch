@@ -1,0 +1,123 @@
+diff --git a/subsystems/swerve/module.py b/subsystems/swerve/module.py
+index 7a5c1bf..495c0a5 100644
+--- a/subsystems/swerve/module.py
++++ b/subsystems/swerve/module.py
+@@ -1,25 +1,16 @@
+ """A swerve module: pointed and driven to a velocity, whatever its hardware."""
+ 
+-import math
+-
+ from pykit.logger import Logger
+-from wpimath import PIDController, Rotation2d, SwerveModulePosition, SwerveModuleVelocity
++from wpimath import Rotation2d, SwerveModulePosition, SwerveModuleVelocity
+ 
+-from robots.spires2026 import WHEEL_FREE_SPEED_MPS
+ from subsystems.swerve.moduleio import ModuleIO, ModuleIOInputs
+ 
+-DRIVE_VOLTS_PER_MPS = 12.0 / WHEEL_FREE_SPEED_MPS  # the motor's speed for its volts
+-TURN_VOLTS_PER_RAD = 2.0  # volts on the turning motor for each radian it is off
+-
+ 
+ class Module:
+     def __init__(self, io: ModuleIO, index: int) -> None:
+         self.io = io
+         self.index = index
+         self.inputs = ModuleIOInputs()
+-        self.turn_pid = PIDController(TURN_VOLTS_PER_RAD, 0.0, 0.0)
+-        # The shortest way round: 350° to 10° goes through 0°.
+-        self.turn_pid.enable_continuous_input(-math.pi, math.pi)
+ 
+     def periodic(self) -> None:
+         self.io.update_inputs(self.inputs)
+@@ -31,10 +22,8 @@ class Module:
+     def run(self, asked: SwerveModuleVelocity) -> SwerveModuleVelocity:
+         """Points the module and drives it; gives what it was asked, turned at most 90°."""
+         state = asked.optimize(self.angle())
+-        self.io.set_turn_volts(
+-            self.turn_pid.calculate(self.inputs.turn_angle_rad, state.angle.radians())
+-        )
+-        self.io.set_drive_volts(state.velocity * DRIVE_VOLTS_PER_MPS)
++        self.io.set_turn_angle(state.angle.radians())
++        self.io.set_drive_velocity(state.velocity)
+         return state
+ 
+     def position(self) -> SwerveModulePosition:
+diff --git a/subsystems/swerve/moduleio.py b/subsystems/swerve/moduleio.py
+index b0be6bd..72b70b1 100644
+--- a/subsystems/swerve/moduleio.py
++++ b/subsystems/swerve/moduleio.py
+@@ -27,5 +27,8 @@ class ModuleIO:
+     def set_drive_volts(self, volts: float) -> None:
+         pass
+ 
+-    def set_turn_volts(self, volts: float) -> None:
++    def set_drive_velocity(self, mps: float) -> None:
++        pass
++
++    def set_turn_angle(self, rad: float) -> None:
+         pass
+diff --git a/subsystems/swerve/moduleiospark.py b/subsystems/swerve/moduleiospark.py
+index ed92769..c850e6c 100644
+--- a/subsystems/swerve/moduleiospark.py
++++ b/subsystems/swerve/moduleiospark.py
+@@ -10,6 +10,7 @@ from robots.spires2026 import CORNERS, DRIVE_REDUCTION, WHEEL_RADIUS_M
+ from subsystems.swerve.moduleio import ModuleIO, ModuleIOInputs
+ 
+ METRES_PER_MOTOR_TURN = 2 * math.pi * WHEEL_RADIUS_M / DRIVE_REDUCTION
++VORTEX_RPM_PER_VOLT = 6784.0 / 12.0
+ 
+ 
+ class ModuleIOSpark(ModuleIO):
+@@ -19,17 +20,39 @@ class ModuleIOSpark(ModuleIO):
+         brushless = rev.SparkLowLevel.MotorType.BRUSHLESS
+         self.drive = rev.SparkFlex(wpilib.CANPort.CAN_S0, corner.drive_can_id, brushless)
+         self.turn = rev.SparkMax(wpilib.CANPort.CAN_S0, corner.turn_can_id, brushless)
++        drive_config = rev.SparkFlexConfig()
++        # Brake when stopped, and no more current than the breaker and the wheels' grip take.
++        drive_config.set_idle_mode(rev.SparkBaseConfig.IdleMode.BRAKE)
++        drive_config.smart_current_limit(50)
++        # The SPARK holds the wheel's speed itself, in motor RPM: the volts the speed needs, and
++        # more for each RPM it is short.
++        drive_config.closed_loop.set_feedback_sensor(rev.FeedbackSensor.PRIMARY_ENCODER)
++        drive_config.closed_loop.feed_forward.v(1.0 / VORTEX_RPM_PER_VOLT)
++        drive_config.closed_loop.pid(0.0001, 0.0, 0.0)
++        self.drive.configure(
++            drive_config, rev.ResetMode.RESET_SAFE_PARAMETERS, rev.PersistMode.NO_PERSIST_PARAMETERS
++        )
+         turn_config = rev.SparkMaxConfig()
++        turn_config.set_idle_mode(rev.SparkBaseConfig.IdleMode.BRAKE)
++        turn_config.smart_current_limit(20)
+         # The module turns the other way from its motor, and the encoder is a Through Bore V2.
+         turn_config.absolute_encoder.inverted(True)
+         turn_config.absolute_encoder.apply(
+             rev.AbsoluteEncoderConfig.Presets.rev_through_bore_encoder_v2()
+         )
++        # The SPARK points the module itself, on the absolute encoder, in turns: full output for
++        # 1/(2π) of a turn off. Past 1 turn is 0 again, so it goes the short way round.
++        turn_config.closed_loop.set_feedback_sensor(rev.FeedbackSensor.ABSOLUTE_ENCODER)
++        turn_config.closed_loop.pid(2 * math.pi, 0.0, 0.0)
++        turn_config.closed_loop.position_wrapping_enabled(True)
++        turn_config.closed_loop.position_wrapping_input_range(0.0, 1.0)
+         self.turn.configure(
+             turn_config, rev.ResetMode.RESET_SAFE_PARAMETERS, rev.PersistMode.NO_PERSIST_PARAMETERS
+         )
+         self.drive_encoder = self.drive.get_encoder()
+         self.turn_encoder = self.turn.get_absolute_encoder()
++        self.drive_loop = self.drive.get_closed_loop_controller()
++        self.turn_loop = self.turn.get_closed_loop_controller()
+ 
+     def update_inputs(self, inputs: ModuleIOInputs) -> None:
+         inputs.drive_position_m = self.drive_encoder.get_position().get() * METRES_PER_MOTOR_TURN
+@@ -50,5 +73,10 @@ class ModuleIOSpark(ModuleIO):
+     def set_drive_volts(self, volts: float) -> None:
+         self.drive.set_voltage(volts)
+ 
+-    def set_turn_volts(self, volts: float) -> None:
+-        self.turn.set_voltage(volts)
++    def set_drive_velocity(self, mps: float) -> None:
++        rpm = mps / METRES_PER_MOTOR_TURN * 60
++        self.drive_loop.set_setpoint(rpm, rev.SparkBase.ControlType.VELOCITY)
++
++    def set_turn_angle(self, rad: float) -> None:
++        turns = ((rad + self.offset_rad) / (2 * math.pi)) % 1.0
++        self.turn_loop.set_setpoint(turns, rev.SparkBase.ControlType.POSITION)
