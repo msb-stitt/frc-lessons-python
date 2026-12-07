@@ -141,6 +141,21 @@ class MAXSwerveModule:
         """Zeroes all the SwerveModule encoders."""
         self.driving_encoder.set_position(0)
 
+    def set_drive_volts(self, volts: float) -> None:
+        """Holds the module straight ahead and puts volts on its driving SPARK, for SysId."""
+        self.turning_closed_loop_controller.set_setpoint(
+            self.chassis_angular_offset / ModuleConstants.TURNING_ENCODER_POSITION_FACTOR,
+            rev.SparkBase.ControlType.POSITION,
+        )
+        self.driving_spark.set_voltage(volts)
+
+    def get_drive_volts(self) -> float:
+        """The voltage the driving SPARK applies."""
+        return (
+            self.driving_spark.get_applied_output().get()
+            * self.driving_spark.get_bus_voltage().get()
+        )
+
     def simulation_from_server(
         self,
         dt: float,

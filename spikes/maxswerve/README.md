@@ -21,6 +21,10 @@ the tag unchanged, apart from these:
   `test_drive_feedforward_is_nominal_voltage_over_free_speed` names the NEO's free speed, so it
   fails for this robot.
 
+- `robotcontainer.py` and the drive: with `FRCPY_SYSID` naming a folder, teleop runs SysId's
+  quasistatic and dynamic tests on the drive once, each module held straight ahead, and
+  `DataLogManager` writes their log there.
+
 `pyproject.toml` and `uv.lock` pin RobotPy 2027.0.0a8 and `robotpy-rev` 2027.0.0a9 on
 Python 3.15.
 

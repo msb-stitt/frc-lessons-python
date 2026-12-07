@@ -5,8 +5,10 @@
 #
 
 import math
+import os
 
 import commands2
+import commands2.sysid
 import commands2.button
 import wpilib
 import wpimath
@@ -66,6 +68,34 @@ class RobotContainer:
                 self.robot_drive,
             )
         )
+
+        # With FRCPY_SYSID set, teleop runs SysId's tests on the drive once, each within the
+        # 12 s frcserver's script keeps the robot enabled, and logs them with DataLogManager.
+        if os.environ.get("FRCPY_SYSID"):
+            wpilib.DataLogManager.start(os.environ["FRCPY_SYSID"])
+            routine = commands2.sysid.SysIdRoutine(
+                commands2.sysid.SysIdRoutine.Config(),
+                commands2.sysid.SysIdRoutine.Mechanism(
+                    self.robot_drive.set_drive_volts,
+                    self.robot_drive.log_drive,
+                    self.robot_drive,
+                    "drive",
+                ),
+            )
+            forward = commands2.sysid.SysIdRoutine.Direction.FORWARD
+            reverse = commands2.sysid.SysIdRoutine.Direction.REVERSE
+            self.robot_drive.set_default_command(
+                commands2.cmd.sequence(
+                    routine.quasistatic(forward).with_timeout(3.0),
+                    commands2.cmd.wait_seconds(0.5),
+                    routine.quasistatic(reverse).with_timeout(3.0),
+                    commands2.cmd.wait_seconds(0.5),
+                    routine.dynamic(forward).with_timeout(1.5),
+                    commands2.cmd.wait_seconds(0.5),
+                    routine.dynamic(reverse).with_timeout(1.5),
+                    self.robot_drive.run(lambda: self.robot_drive.set_drive_volts(0.0)),
+                )
+            )
 
     def configure_button_bindings(self) -> None:
         """

@@ -11,6 +11,7 @@ import commands2
 import hal
 import wpilib
 import wpilib.simulation
+import wpilib.sysid
 from wpimath import (
     ChassisVelocities,
     Pose2d,
@@ -98,6 +99,19 @@ class DriveSubsystem(commands2.Subsystem):
             Rotation2d(self.gyro.get_yaw()),
             self._get_module_positions(),
         )
+
+    def set_drive_volts(self, volts: float) -> None:
+        """SysId's drive: each module straight ahead, its driving SPARK at volts."""
+        for module in (self.front_left, self.front_right, self.rear_left, self.rear_right):
+            module.set_drive_volts(volts)
+
+    def log_drive(self, log: wpilib.sysid.SysIdRoutineLog) -> None:
+        """SysId's log: each driving motor's voltage, distance and speed at the wheel."""
+        modules = (self.front_left, self.front_right, self.rear_left, self.rear_right)
+        for name, module in zip(("fl", "fr", "rl", "rr"), modules):
+            log.motor(f"drive-{name}").voltage(module.get_drive_volts()).position(
+                module.get_position().distance
+            ).velocity(module.get_state().velocity)
 
     def simulation_periodic(self) -> None:
         if self.bridge is None:
