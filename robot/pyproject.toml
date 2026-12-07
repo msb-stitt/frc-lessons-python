@@ -18,12 +18,11 @@ dependencies = [
 [tool.uv]
 package = false
 
-# PyKit and PathPlanner moved to 2027 in msb-stitt's forks, from checkouts beside this repository
-# until the forks are pushed; PhotonVision's main of 2026-12-05, as its PyPI release does not
-# import on RobotPy 2027.0.0a8.
+# PyKit and PathPlanner moved to 2027 in msb-stitt's forks; PhotonVision's main of 2026-12-05, as
+# its PyPI release does not import on RobotPy 2027.0.0a8.
 [tool.uv.sources]
-robotpy-pykit = { path = "../../PyKit" }
-robotpy-pathplannerlib = { path = "../../pathplanner/pathplannerlib-python" }
+robotpy-pykit = { git = "https://github.com/msb-stitt/PyKit", rev = "bfe6c0a48bdbd7f09b0384c63f5bd6868f48cff4" }
+robotpy-pathplannerlib = { git = "https://github.com/msb-stitt/pathplanner", rev = "0b72e313b817d864a207e14df4742911807ba6b9", subdirectory = "pathplannerlib-python" }
 photonlibpy = { git = "https://github.com/PhotonVision/photonvision", rev = "1e1d2e56e", subdirectory = "photon-lib/py" }
 
 # What `robotpy sync` and `robotpy deploy` put on a Systemcore.

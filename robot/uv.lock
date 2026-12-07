@@ -397,8 +397,8 @@ requires-dist = [
     { name = "photonlibpy", git = "https://github.com/PhotonVision/photonvision?subdirectory=photon-lib%2Fpy&rev=1e1d2e56e" },
     { name = "robotpy", extras = ["sim"], specifier = "==2027.0.0a8" },
     { name = "robotpy-commands-v2", specifier = "==2027.0.0a8" },
-    { name = "robotpy-pathplannerlib", directory = "../../pathplanner/pathplannerlib-python" },
-    { name = "robotpy-pykit", directory = "../../PyKit" },
+    { name = "robotpy-pathplannerlib", git = "https://github.com/msb-stitt/pathplanner?subdirectory=pathplannerlib-python&rev=0b72e313b817d864a207e14df4742911807ba6b9" },
+    { name = "robotpy-pykit", git = "https://github.com/msb-stitt/PyKit?rev=bfe6c0a48bdbd7f09b0384c63f5bd6868f48cff4" },
     { name = "robotpy-rev", specifier = "==2027.0.0a9" },
     { name = "robotpy-romi", specifier = "==2027.0.0a8" },
 ]
@@ -772,7 +772,7 @@ wheels = [
 [[package]]
 name = "robotpy-pathplannerlib"
 version = "0.0.0"
-source = { directory = "../../pathplanner/pathplannerlib-python" }
+source = { git = "https://github.com/msb-stitt/pathplanner?subdirectory=pathplannerlib-python&rev=0b72e313b817d864a207e14df4742911807ba6b9#0b72e313b817d864a207e14df4742911807ba6b9" }
 dependencies = [
     { name = "numpy" },
     { name = "pyntcore" },
@@ -784,22 +784,10 @@ dependencies = [
     { name = "wpilib" },
 ]
 
-[package.metadata]
-requires-dist = [
-    { name = "numpy", specifier = ">=2.1.1" },
-    { name = "pyntcore", specifier = "==2027.0.0a8" },
-    { name = "robotpy-commands-v2", specifier = "==2027.0.0a8" },
-    { name = "robotpy-hal", specifier = "==2027.0.0a8" },
-    { name = "robotpy-tunables", specifier = "==2027.0.0a8" },
-    { name = "robotpy-wpimath", specifier = "==2027.0.0a8" },
-    { name = "robotpy-wpiutil", specifier = "==2027.0.0a8" },
-    { name = "wpilib", specifier = "==2027.0.0a8" },
-]
-
 [[package]]
 name = "robotpy-pykit"
 version = "1.0.5"
-source = { directory = "../../PyKit" }
+source = { git = "https://github.com/msb-stitt/PyKit?rev=bfe6c0a48bdbd7f09b0384c63f5bd6868f48cff4#bfe6c0a48bdbd7f09b0384c63f5bd6868f48cff4" }
 dependencies = [
     { name = "pyntcore" },
     { name = "robotpy-hal" },
@@ -809,20 +797,6 @@ dependencies = [
     { name = "robotpy-wpiutil" },
     { name = "wpilib" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "pyntcore", specifier = "==2027.0.0a8" },
-    { name = "robotpy-hal", specifier = "==2027.0.0a8" },
-    { name = "robotpy-tunables", specifier = "==2027.0.0a8" },
-    { name = "robotpy-wpilog", specifier = "==2027.0.0a8" },
-    { name = "robotpy-wpimath", specifier = "==2027.0.0a8" },
-    { name = "robotpy-wpiutil", specifier = "==2027.0.0a8" },
-    { name = "wpilib", specifier = "==2027.0.0a8" },
-]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=9.0.2" }]
 
 [[package]]
 name = "robotpy-rev"
