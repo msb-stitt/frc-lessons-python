@@ -48,7 +48,8 @@ def redirects(landing: str) -> str:
 def versions_page(versions: list[str], landing: str) -> str:
     items = []
     for v in sorted(versions, key=key, reverse=True):
-        name = f"<b>{v}</b>" + (", the most recent release" if v == landing else "")
+        kind = "pre-release" if "-" in v else "release"
+        name = f"<b>{v}</b>" + (f", the most recent {kind}" if v == landing else "")
         items.append(
             f'  <li>{name}: <a href="ver/{v}/">the book</a>; its '
             f'<a href="{REPO}/releases/tag/{v}">GitHub Release</a> and '

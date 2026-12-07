@@ -35,6 +35,10 @@ def test_a_version_is_placed_without_sphinxs_hidden_files(tmp_path: Path) -> Non
 def test_the_landing_and_the_versions_page_follow_each_publish(tmp_path: Path) -> None:
     site = tmp_path / "site"
     publish(site, built(tmp_path / "b1", "one"), "v0.1.0-rc.1", "a" * 40)
+    assert (
+        "<b>v0.1.0-rc.1</b>, the most recent pre-release"
+        in (site / BOOK / "versions.html").read_text()
+    )
     assert (site / BOOK / "_redirects").read_text() == (
         f"/{BOOK} /{BOOK}/ver/v0.1.0-rc.1/ 302\n/{BOOK}/ /{BOOK}/ver/v0.1.0-rc.1/ 302\n"
     )
