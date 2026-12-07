@@ -71,9 +71,19 @@ class DriveSubsystem(commands2.Subsystem):
                 ]
                 for i in range(4)
             ]
+            self.bridge_x = self.bridge.create_double("x", inp, 0.0)
+            self.bridge_y = self.bridge.create_double("y", inp, 0.0)
             self.bridge_yaw = self.bridge.create_double("yaw", inp, 0.0)
             self.bridge_yaw_rate = self.bridge.create_double("yaw_rate", inp, 0.0)
             self.gyro_sim = wpilib.simulation.OnboardIMUSim()
+
+        # With FRCPY_TAGS naming a folder as well, a simulated camera sees tags from the
+        # chassis's place on the server's floor.
+        self.vision = None
+        if self.bridge is not None and os.environ.get("FRCPY_TAGS"):
+            from vision import Vision
+
+            self.vision = Vision(os.environ["FRCPY_TAGS"])
 
         # Odometry class for tracking robot pose
         self.odometry = SwerveDrive4Odometry(
@@ -99,6 +109,8 @@ class DriveSubsystem(commands2.Subsystem):
             Rotation2d(self.gyro.get_yaw()),
             self._get_module_positions(),
         )
+        if self.vision is not None:
+            self.vision.periodic(self.odometry.get_pose())
         if os.environ.get("FRCPY_PYKIT"):
             from pykit.logger import Logger
 
@@ -135,6 +147,10 @@ class DriveSubsystem(commands2.Subsystem):
         self.gyro_sim.set_yaw(yaw)
         self.gyro_sim.set_angle_z(yaw)
         self.gyro_sim.set_gyro_rate_z(self.bridge_yaw_rate.get())
+        if self.vision is not None:
+            self.vision.simulation_update(
+                Pose2d(self.bridge_x.get(), self.bridge_y.get(), Rotation2d(yaw))
+            )
 
     def get_pose(self) -> Pose2d:
         """Returns the currently-estimated pose of the robot.

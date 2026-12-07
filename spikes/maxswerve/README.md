@@ -36,6 +36,11 @@ the tag unchanged, apart from these:
   poses. The robot's `RobotConfig` is the server's REV robot's, its moment of inertia assumed.
   The default command then follows the paths after autonomous too, so the example's
   `test_autonomous_follows_trajectory_then_stops` fails with it set.
+- `vision.py` and the drive: with `FRCPY_TAGS` naming a folder, a simulated PhotonVision camera
+  on the front of the robot sees 36h11 tags on a wall 8 m ahead of its start, from the chassis's
+  place on the server's floor, which the `SwerveBridge` carries. `DataLogManager` logs there the
+  true place, the odometry and each pose the tags give. The camera's simulation is given the
+  tags' layout: it solves a multi-tag pose on its own layout, the default field's unless given.
 - `deploy/pathplanner/paths/`: `Pickup.path` and `Score.path`, copied from PathPlanner's
   `examples/java/src/main/deploy/pathplanner/paths/` at the `2027` branch's `7fbd798`, MIT.
 
@@ -66,6 +71,13 @@ PathPlanner's library is not a dependency of the project either. With `FRCPY_PAT
 robot with `uv run --with-editable ../../../pathplanner/pathplannerlib-python robotpy sim
 --ws-client --nogui`, from a checkout of `msb-stitt/pathplanner`'s `python-2027` beside this
 repository.
+
+PhotonVision's library is not a dependency of the project either. With `FRCPY_TAGS`, run the
+robot with `uv run --with "photonlibpy @
+git+https://github.com/PhotonVision/photonvision@1e1d2e5#subdirectory=photon-lib/py" robotpy sim
+--ws-client --nogui`: PhotonVision's `main` of 2026-12-05, which asks for RobotPy 2027.0.0a8. Its
+PyPI release, 2027.0.0a2, fails on import there. The server is `mujocobiobuzz`'s `frcpy-swerve`
+from `17a8d16`, which sends the chassis's place.
 
 PyKit is not a dependency of the project. With `FRCPY_PYKIT`, run the robot with
 `uv run --with-editable ../../../PyKit robotpy sim --ws-client --nogui`, from a checkout of
