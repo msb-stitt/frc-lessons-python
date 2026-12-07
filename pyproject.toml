@@ -1,0 +1,45 @@
+[project]
+name = "frc-lessons-python"
+version = "0.1.0"
+description = "Corbels FRC Programming Lessons in Python: the book, and the tools that check it"
+requires-python = ">=3.15"
+dependencies = [
+    "furo==2025.12.19",
+    "myst-parser==5.1.0",
+    "sphinx==9.1.0",
+    "textstat==0.7.10",
+]
+
+[dependency-groups]
+dev = ["mypy", "prek", "pytest", "ruff"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/frcbook"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+# The spikes are vendors' examples copied with changes for the plan's spikes, kept as they ran.
+extend-exclude = ["spikes"]
+force-exclude = true
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "T20"]
+
+[tool.mypy]
+files = ["src", "tests"]
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+module = ["textstat"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: needs the network, a large download or minutes of run"]
