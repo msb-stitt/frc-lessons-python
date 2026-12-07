@@ -237,8 +237,8 @@ def script_time(run: Run) -> Callable[[float], float] | None:
     return lambda t: t - enabled + SCRIPT_ENABLED_S
 
 
-def offsets_m(run: Run, name: str) -> list[float]:
-    """How far each logged pose was from where the server had the Romi when it was logged."""
+def offsets_m(run: Run, name: str, robot: str = "romi_") -> list[float]:
+    """How far each logged pose was from where the server had the robot when it was logged."""
     to_script = script_time(run)
     if to_script is None:
         return []
@@ -246,7 +246,7 @@ def offsets_m(run: Run, name: str) -> list[float]:
     out = []
     for t, (x, y, _) in poses(run.log, name):
         i = min(int(np.searchsorted(r.t, to_script(t))), len(r.t) - 1)
-        out.append(float(np.hypot(x - r.fields["romi_x"][i], y - r.fields["romi_y"][i])))
+        out.append(float(np.hypot(x - r.fields[f"{robot}x"][i], y - r.fields[f"{robot}y"][i])))
     return out
 
 
@@ -408,6 +408,31 @@ def l120(run: Run) -> Problems:
     return problems
 
 
+def swerve_moves(r: Record) -> Problems:
+    # Half a stick forward from 3 s to 6 s, left to 8 s, and turning counterclockwise to 11 s.
+    problems = []
+    forward = r.at("spires2026_x", 6.0) - r.at("spires2026_x", 3.0)
+    if forward < 4.0:
+        problems.append(f"the robot went {forward:.2f} m forward from 3 s to 6 s, not 4 m")
+    left = r.at("spires2026_y", 8.0) - r.at("spires2026_y", 6.0)
+    if left < 2.5:
+        problems.append(f"the robot went {left:.2f} m left from 6 s to 8 s, not 2.5 m")
+    yaw = r.yaw("spires2026_")
+    i, j = (min(int(np.searchsorted(r.t, t)), len(r.t) - 1) for t in (8.0, 11.0))
+    if yaw[j] - yaw[i] < 4.0:
+        problems.append(f"the robot turned {yaw[j] - yaw[i]:.2f} rad from 8 s to 11 s, not 4 rad")
+    return problems
+
+
+def l130(run: Run) -> Problems:
+    # The four modules drive the robot robot-relative, and the odometry keeps up with it.
+    problems = swerve_moves(run.record)
+    offs = offsets_m(run, "/RealOutputs/Swerve/Pose", "spires2026_")
+    if not offs or max(offs) > 0.2:
+        problems.append(f"Swerve/Pose strayed {max(offs, default=0):.3f} m from the robot")
+    return problems
+
+
 SERVER = {"FRCPY_MODE": "server"}
 MOTOR = {"FRCPY_MODE": "server", "FRCPY_ROBOT": "motor"}
 SWERVE = {"FRCPY_MODE": "server", "FRCPY_ROBOT": "spires2026"}
@@ -427,4 +452,5 @@ CHECKS: dict[str, Check] = {
     "l115": Check("motor", "drive", l115, MOTOR, replay=True),
     "l117": Check("motor", "auto", l117, MOTOR),
     "l120": Check("spires2026", "drive", l120, SWERVE),
+    "l130": Check("spires2026", "drive", l130, SWERVE),
 }

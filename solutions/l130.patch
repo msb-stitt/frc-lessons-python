@@ -1,0 +1,229 @@
+diff --git a/robot.py b/robot.py
+index 6e87f8c..962bffa 100644
+--- a/robot.py
++++ b/robot.py
+@@ -1,6 +1,5 @@
+ """The robot's code. Each lesson adds to it."""
+ 
+-import math
+ import os
+ 
+ import commands2
+@@ -10,7 +9,6 @@ from pykit.logger import Logger
+ from pykit.networktables.nt4Publisher import NT4Publisher
+ from pykit.wpilog.wpilogreader import WPILOGReader
+ from pykit.wpilog.wpilogwriter import WPILOGWriter
+-from wpimath import Rotation2d, SwerveModuleVelocity
+ 
+ from subsystems.drive.drive import Drive
+ from subsystems.drive.driveio import DriveIO
+@@ -21,11 +19,14 @@ from subsystems.motor.motorio import MotorIO
+ from subsystems.motor.motorioserver import MotorIOServer
+ from subsystems.motor.motoriosim import MotorIOSim
+ from subsystems.motor.motoriospark import MotorIOSpark
+-from robots.spires2026 import MAX_SPEED_MPS
+-from subsystems.swerve.module import Module
++from robots.spires2026 import MAX_SPEED_MPS, MAX_TURN_RADPS
++from subsystems.swerve.gyroio import GyroIO
++from subsystems.swerve.gyroioonboard import GyroIOOnboard
++from subsystems.swerve.gyroioserver import GyroIOServer
+ from subsystems.swerve.moduleio import ModuleIO
+ from subsystems.swerve.moduleioserver import ModuleIOServer
+ from subsystems.swerve.moduleiospark import ModuleIOSpark
++from subsystems.swerve.swerve import Swerve
+ from subsystems.vision.vision import Vision
+ from subsystems.vision.visionio import VisionIO
+ from subsystems.vision.visioniophoton import VisionIOPhoton
+@@ -81,14 +82,25 @@ class Robot(LoggedRobot):
+         )
+ 
+     def make_swerve(self) -> None:
++        corners = range(4)
+         if MODE == "replay":
+-            io: ModuleIO = ModuleIO()
++            modules: list[ModuleIO] = [ModuleIO() for _ in corners]
++            gyro: GyroIO = GyroIO()
+         elif MODE == "server":
+-            io = ModuleIOServer(0)
++            modules = [ModuleIOServer(i) for i in corners]
++            gyro = GyroIOServer()
+         else:
+-            io = ModuleIOSpark(0)
+-        self.module = Module(io, 0)
+-        self.module_angle = Rotation2d()
++            modules = [ModuleIOSpark(i) for i in corners]
++            gyro = GyroIOOnboard()
++        self.swerve = Swerve(modules, gyro)
++        # Forward and left on the sticks are negative, so the minus signs make them positive.
++        self.swerve.set_default_command(
++            self.swerve.drive_command(
++                lambda: -self.pad.get_left_y() * MAX_SPEED_MPS,
++                lambda: -self.pad.get_left_x() * MAX_SPEED_MPS,
++                lambda: -self.pad.get_right_x() * MAX_TURN_RADPS,
++            )
++        )
+ 
+     def make_romi(self) -> None:
+         if MODE == "replay":
+@@ -117,20 +129,6 @@ class Robot(LoggedRobot):
+         Logger.recordOutput("Sticks/RightX", self.pad.get_right_x())
+         Logger.recordOutput("Sticks/RightY", self.pad.get_right_y())
+         commands2.CommandScheduler.get_instance().run()
+-        if ROBOT == "spires2026":
+-            self.module.periodic()
+-
+-    def teleop_periodic(self) -> None:
+-        if ROBOT == "spires2026":
+-            # The left stick points the front left module, and how far it is pushed is the speed.
+-            forward, left = -self.pad.get_left_y(), -self.pad.get_left_x()
+-            push = min(math.hypot(forward, left), 1.0)
+-            if push > 0:
+-                self.module_angle = Rotation2d(math.atan2(left, forward))
+-            asked = SwerveModuleVelocity(push * MAX_SPEED_MPS, self.module_angle)
+-            ran = self.module.run(asked)
+-            Logger.recordOutput("Swerve/Module0/Asked", asked)
+-            Logger.recordOutput("Swerve/Module0/Ran", ran)
+ 
+     def autonomous_init(self) -> None:
+         if ROBOT == "romi":
+diff --git a/subsystems/swerve/gyroio.py b/subsystems/swerve/gyroio.py
+new file mode 100644
+index 0000000..0c687d5
+--- /dev/null
++++ b/subsystems/swerve/gyroio.py
+@@ -0,0 +1,19 @@
++"""What the robot's heading reads, and what any gyro's hardware does."""
++
++from dataclasses import dataclass
++
++from pykit.autolog import autolog
++
++
++@autolog
++@dataclass
++class GyroIOInputs:
++    yaw_rad: float = 0.0  # counterclockwise is positive
++    yaw_rate_radps: float = 0.0
++
++
++class GyroIO:
++    """A gyro. This one has none: it reads nothing."""
++
++    def update_inputs(self, inputs: GyroIOInputs) -> None:
++        pass
+diff --git a/subsystems/swerve/gyroioonboard.py b/subsystems/swerve/gyroioonboard.py
+new file mode 100644
+index 0000000..ef30344
+--- /dev/null
++++ b/subsystems/swerve/gyroioonboard.py
+@@ -0,0 +1,15 @@
++"""The gyro inside the Systemcore."""
++
++import wpilib
++
++from subsystems.swerve.gyroio import GyroIO, GyroIOInputs
++
++
++class GyroIOOnboard(GyroIO):
++    def __init__(self) -> None:
++        # The Systemcore lies flat on the robot.
++        self.imu = wpilib.OnboardIMU(wpilib.OnboardIMU.MountOrientation.FLAT)
++
++    def update_inputs(self, inputs: GyroIOInputs) -> None:
++        inputs.yaw_rad = self.imu.get_yaw()
++        inputs.yaw_rate_radps = self.imu.get_gyro_rate_z()
+diff --git a/subsystems/swerve/gyroioserver.py b/subsystems/swerve/gyroioserver.py
+new file mode 100644
+index 0000000..60aca5a
+--- /dev/null
++++ b/subsystems/swerve/gyroioserver.py
+@@ -0,0 +1,18 @@
++"""The Systemcore's gyro, with mujocobiobuzz's server turning the robot."""
++
++import wpilib.simulation
++
++from subsystems.swerve.gyroio import GyroIOInputs
++from subsystems.swerve.gyroioonboard import GyroIOOnboard
++from util.swervebridge import bridge
++
++
++class GyroIOServer(GyroIOOnboard):
++    def __init__(self) -> None:
++        super().__init__()
++        self.sim = wpilib.simulation.OnboardIMUSim()
++
++    def update_inputs(self, inputs: GyroIOInputs) -> None:
++        self.sim.set_yaw(bridge().yaw.get())
++        self.sim.set_gyro_rate_z(bridge().yaw_rate.get())
++        super().update_inputs(inputs)
+diff --git a/subsystems/swerve/swerve.py b/subsystems/swerve/swerve.py
+new file mode 100644
+index 0000000..c8d9264
+--- /dev/null
++++ b/subsystems/swerve/swerve.py
+@@ -0,0 +1,65 @@
++"""The swerve drive: four modules and a gyro, driven by how fast the robot should go."""
++
++from collections.abc import Callable
++
++import commands2
++from pykit.logger import Logger
++from wpimath import (
++    ChassisVelocities,
++    Pose2d,
++    Rotation2d,
++    SwerveDrive4Kinematics,
++    SwerveDrive4Odometry,
++    SwerveModulePosition,
++    Translation2d,
++)
++
++from robots.spires2026 import CORNERS, MAX_SPEED_MPS
++from subsystems.swerve.gyroio import GyroIO, GyroIOInputs
++from subsystems.swerve.module import Module
++from subsystems.swerve.moduleio import ModuleIO
++
++
++class Swerve(commands2.Subsystem):
++    def __init__(self, modules: list[ModuleIO], gyro: GyroIO) -> None:
++        super().__init__()
++        self.modules = [Module(io, i) for i, io in enumerate(modules)]
++        self.gyro = gyro
++        self.gyro_inputs = GyroIOInputs()
++        self.kinematics = SwerveDrive4Kinematics(*(Translation2d(c.x_m, c.y_m) for c in CORNERS))
++        self.odometry = SwerveDrive4Odometry(self.kinematics, Rotation2d(), self.positions())
++
++    def positions(self) -> tuple[SwerveModulePosition, ...]:
++        return tuple(m.position() for m in self.modules)
++
++    def heading(self) -> Rotation2d:
++        return Rotation2d(self.gyro_inputs.yaw_rad)
++
++    def periodic(self) -> None:
++        self.gyro.update_inputs(self.gyro_inputs)
++        Logger.processInputs("Swerve/Gyro", self.gyro_inputs)
++        for m in self.modules:
++            m.periodic()
++        self.odometry.update(self.heading(), self.positions())
++        Logger.recordOutput("Swerve/Pose", self.odometry.get_pose())
++        Logger.recordOutput("Swerve/States", [m.velocity() for m in self.modules])
++
++    def pose(self) -> Pose2d:
++        return self.odometry.get_pose()
++
++    def drive(self, velocities: ChassisVelocities) -> None:
++        """Drives the robot at velocities: forward, left and counterclockwise, robot-relative."""
++        asked = self.kinematics.to_swerve_module_velocities(velocities)
++        # No wheel asked to go faster than a wheel can; the rest slowed to match.
++        asked = self.kinematics.desaturate_wheel_velocities(asked, MAX_SPEED_MPS)
++        ran = [m.run(state) for m, state in zip(self.modules, asked, strict=True)]
++        Logger.recordOutput("Swerve/AskedStates", ran)
++
++    def drive_command(
++        self,
++        forward: Callable[[], float],
++        left: Callable[[], float],
++        turn: Callable[[], float],
++    ) -> commands2.Command:
++        """Keeps driving at the velocities the three functions give, m/s and rad/s, each loop."""
++        return self.run(lambda: self.drive(ChassisVelocities(forward(), left(), turn())))
